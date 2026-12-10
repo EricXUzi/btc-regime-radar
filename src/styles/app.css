@@ -474,7 +474,7 @@ select {
 [data-mod]::before {
   content: attr(data-mod);
   position: absolute;
-  top: -11px;
+  top: 0;
   left: 14px;
   background: #000000;
   color: #ffffff;
@@ -482,8 +482,8 @@ select {
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.06em;
-  padding: 1px 7px;
-  line-height: 1.6;
+  padding: 1px 8px 2px;
+  line-height: 1.5;
   z-index: 2;
 }
 
@@ -493,7 +493,7 @@ select {
   background: #ffffff;
   border: var(--border-w) solid var(--border);
   box-shadow: var(--shadow-md);
-  padding: 20px 18px 14px;
+  padding: 26px 18px 14px;
 }
 
 .slicer-topbar {
@@ -1024,7 +1024,7 @@ select {
   background: #ffffff;
   border: var(--border-w) solid var(--border);
   box-shadow: var(--shadow-md);
-  padding: 20px 16px 12px;
+  padding: 26px 16px 12px;
   display: flex;
   flex-direction: column;
   transition: transform 100ms ease, box-shadow 100ms ease;
@@ -1267,7 +1267,7 @@ select {
   background: #ffffff;
   border: var(--border-w) solid var(--border);
   box-shadow: var(--shadow-md);
-  padding: 20px 16px 14px;
+  padding: 26px 16px 14px;
 }
 
 .screener-toolbar {
@@ -1399,7 +1399,7 @@ select {
   background: #ffffff;
   border: var(--border-w) solid var(--border);
   box-shadow: var(--shadow-md);
-  padding: 20px 18px 16px;
+  padding: 28px 20px 16px;
 }
 
 .scatter-header {
@@ -1408,7 +1408,7 @@ select {
   align-items: flex-start;
   gap: 14px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   padding-bottom: 10px;
   border-bottom: 1.5px solid #000000;
 }
@@ -1433,44 +1433,43 @@ select {
   cursor: crosshair;
 }
 
-.quad-label {
-  font-size: 11.5px;
+.quad-capsule-text {
+  font-family: var(--font-sans);
+  font-size: 11px;
   font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
-.quad-pos {
-  fill: var(--pos);
-}
-
-.quad-neg {
-  fill: var(--neg);
-}
-
-.quad-neutral {
-  fill: var(--ink-3);
+.quad-capsule-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  opacity: 0.78;
 }
 
 .scatter-dot-group {
   cursor: pointer;
-  transition: opacity 90ms ease;
+  transition: opacity 110ms ease;
 }
 
-.scatter-dot-label {
+.scatter-pill-text {
   font-family: var(--font-mono);
-  font-size: 9.5px;
   font-weight: 700;
-  fill: #000000;
-  paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.96);
-  stroke-width: 3.4px;
-  stroke-linejoin: round;
+  fill: #0f172a;
+  letter-spacing: -0.02em;
   pointer-events: none;
 }
 
-.scatter-dot-label.is-hover {
-  fill: #000000;
-  font-size: 11.5px;
+.scatter-pill-text.is-hover {
+  fill: #ffffff;
   font-weight: 800;
+}
+
+.scatter-zero-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  fill: #334155;
 }
 
 .scatter-btc-pill {
@@ -1482,9 +1481,15 @@ select {
 
 .tooltip-title {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 800;
   fill: #000000;
+}
+
+.tooltip-quad-tag {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 800;
 }
 
 .tooltip-sub {
@@ -1496,15 +1501,105 @@ select {
 
 .tooltip-kv {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.8px;
   font-weight: 600;
-  fill: var(--ink-1);
+  fill: #0f172a;
+}
+
+.tooltip-hint {
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  fill: #64748b;
 }
 
 .scatter-axis-title {
   font-size: 11.5px;
   font-weight: 700;
-  fill: var(--ink-1);
+  fill: #1e293b;
+}
+
+.scatter-legend-bar {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.scatter-legend-quads,
+.scatter-legend-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.scatter-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.scatter-legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.2);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.scatter-legend-count {
+  font-family: var(--font-mono);
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #64748b;
+  background: #f1f5f9;
+  padding: 0 5px;
+  border-radius: 2px;
+}
+
+.scatter-size-demo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.scatter-size-demo i {
+  display: inline-block;
+  border-radius: 999px;
+  border: 1.3px solid #475569;
+  background: rgba(71, 85, 105, 0.14);
+}
+
+.scatter-btc-diamond-icon {
+  width: 8px;
+  height: 8px;
+  background: #ea580c;
+  border: 1.3px solid #0f172a;
+  transform: rotate(45deg);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.scatter-legend-sep {
+  color: #cbd5e1;
+}
+
+.scatter-legend-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #64748b;
 }
 
 /* --- COIN DRAWER --- */
