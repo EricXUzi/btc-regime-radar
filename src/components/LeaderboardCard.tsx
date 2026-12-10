@@ -5,6 +5,7 @@ import { Sparkline } from './Sparkline';
 
 interface LeaderboardCardProps {
   board: BoardSpec;
+  boardIndex: number;
   hoveredSymbol: string | null;
   selectedSymbol: string | null;
   onHoverSymbol: (sym: string | null) => void;
@@ -34,9 +35,10 @@ function cellColorClass(col: BoardColumn, raw: number | string | null): string {
 }
 
 export const LeaderboardCard: React.FC<LeaderboardCardProps> = React.memo(
-  ({ board, hoveredSymbol, selectedSymbol, onHoverSymbol, onSelectCoin }) => {
+  ({ board, boardIndex, hoveredSymbol, selectedSymbol, onHoverSymbol, onSelectCoin }) => {
+    const modTag = `BRD_${String(boardIndex + 1).padStart(2, '0')}`;
     return (
-      <article className={`board-card board-accent-${board.accent}`}>
+      <article className={`board-card board-accent-${board.accent}`} data-mod={modTag}>
         <header className="board-head">
           <div className="board-title-row">
             <h3 className="board-title">
@@ -82,7 +84,14 @@ export const LeaderboardCard: React.FC<LeaderboardCardProps> = React.memo(
                     >
                       <td className="col-rank">{String(row.rank).padStart(2, '0')}</td>
                       <td className="col-sym">
-                        <span className="sym-name">{row.displayName}</span>
+                        <span className="sym-cell-inline">
+                          <span className="sym-name">{row.displayName}</span>
+                          {row.marketCapRank !== null && (
+                            <span className="mc-rank-tag" title={`市值排名 #${row.marketCapRank}`}>
+                              #{row.marketCapRank}
+                            </span>
+                          )}
+                        </span>
                       </td>
                       {board.columns.map((col, idx) => {
                         const raw = row.values[col.key];

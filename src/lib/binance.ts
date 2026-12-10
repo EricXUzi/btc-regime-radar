@@ -1,26 +1,22 @@
-import type { BinanceInterval, Candle, SymbolMeta, TimeframePreset, UniverseConfig } from './types';
+import {
+  getMarketCapSnapshot,
+  isStableOrGoldSymbol,
+  marketCapTierLimit,
+  normalizeBinanceBase,
+  resolveMarketCapRank,
+} from './marketCap';
+import type {
+  BinanceInterval,
+  Candle,
+  MarketCapSnapshot,
+  SchedulerTelemetry,
+  SymbolMeta,
+  TimeframePreset,
+  UniverseConfig,
+} from './types';
 
 const DIRECT_FAPI_BASE = 'https://fapi.binance.com/fapi';
 const PROXY_FAPI_BASE = '/api/fapi';
-
-const GOLD_AND_STABLE_SYMBOLS = new Set([
-  'PAXGUSDT',
-  'XAUTUSDT',
-  'USDCUSDT',
-  'USDEUSDT',
-  'FDUSDUSDT',
-  'TUSDUSDT',
-  'BUSDUSDT',
-  'DAIUSDT',
-  'EURUSDT',
-  'USD1USDT',
-  'USDPUSDT',
-  'RLUSDUSDT',
-  'AEURUSDT',
-  'PYUSDUSDT',
-  'XAUUSDT',
-  'XAGUSDT',
-]);
 
 const INTERVAL_MS: Record<BinanceInterval, number> = {
   '1m': 60_000,
@@ -72,7 +68,7 @@ export function pickIntervalForSpan(spanMs: number, precision: PrecisionMode = '
     if (hours <= 900) return '4h';
     return '1d';
   }
-  // auto: crisp precision with ~200-600 candles
+  // auto: crisp precision with ~180-480 candles (keeps klines weight low at 2!)
   if (hours <= 14) return '3m';
   if (hours <= 60) return '5m';
   if (hours <= 120) return '15m';
@@ -90,7 +86,6 @@ export function presetToWindow(preset: TimeframePreset, now = Date.now()): { sta
     case '24h':
       return { startTime: endTime - 24 * hour, endTime };
     case '48h': {
-      // Align cleanly to yesterday 00:00 local time if that's between 32h and 48h ago, else 48h
       const d = new Date(endTime);
       d.setHours(0, 0, 0, 0);
       const yesterdayStart = d.getTime() - day;
@@ -113,7 +108,7 @@ export function presetToWindow(preset: TimeframePreset, now = Date.now()): { sta
   }
 }
 
-// Detect whether local proxy server is running; fallback cleanly to direct Binance CORS API
+// --- API Base Detection (Local Proxy vs Direct Binance CORS) ---
 let detectedApiBase: string | null = null;
 let apiDetectPromise: Promise<string> | null = null;
 
@@ -123,8 +118,8 @@ export async function getApiBase(): Promise<string> {
 
   apiDetectPromise = (async () => {
     const isLocal =
-      window.location.hostname === '127.0.0.1' ||
-      window.location.hostname === 'localhost';
+      typeof window !== 'undefined' &&
+      (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
 
     if (!isLocal) {
       detectedApiBase = DIRECT_FAPI_BASE;
@@ -141,7 +136,7 @@ export async function getApiBase(): Promise<string> {
         }
       }
     } catch {
-      // ignore, check vite proxy or fallback to direct
+      // check vite dev proxy next
     }
 
     try {
@@ -161,15 +156,26 @@ export async function getApiBase(): Promise<string> {
   return apiDetectPromise;
 }
 
-// In-memory cache + lightweight IndexedDB cache for instant reloads
-interface CacheEntry<T> {
+// --- IndexedDB + In-Memory Incremental Storage ---
+interface KvEntry<T> {
   data: T;
   expiresAt: number;
 }
 
-const memCache = new Map<string, CacheEntry<unknown>>();
-const IDB_NAME = 'btc-regime-radar-cache-v1';
-const IDB_STORE = 'kv';
+interface StoredCandleSeries {
+  candles: Candle[];
+  minTime: number;
+  maxTime: number;
+  updatedAt: number;
+}
+
+const IDB_NAME = 'btc-regime-radar-cache-v2';
+const IDB_KV_STORE = 'kv';
+const IDB_SERIES_STORE = 'kseries';
+const MAX_STORED_CANDLES = 2600;
+
+const kvMemCache = new Map<string, KvEntry<unknown>>();
+const seriesMemCache = new Map<string, StoredCandleSeries>();
 let idbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openIdb(): Promise<IDBDatabase | null> {
@@ -177,11 +183,14 @@ function openIdb(): Promise<IDBDatabase | null> {
   if (idbPromise) return idbPromise;
   idbPromise = new Promise((resolve) => {
     try {
-      const req = indexedDB.open(IDB_NAME, 1);
+      const req = indexedDB.open(IDB_NAME, 2);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(IDB_STORE)) {
-          db.createObjectStore(IDB_STORE);
+        if (!db.objectStoreNames.contains(IDB_KV_STORE)) {
+          db.createObjectStore(IDB_KV_STORE);
+        }
+        if (!db.objectStoreNames.contains(IDB_SERIES_STORE)) {
+          db.createObjectStore(IDB_SERIES_STORE);
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -193,21 +202,14 @@ function openIdb(): Promise<IDBDatabase | null> {
   return idbPromise;
 }
 
-async function idbGet<T>(key: string): Promise<T | null> {
+async function idbGetStore<T>(storeName: string, key: string): Promise<T | null> {
   const db = await openIdb();
   if (!db) return null;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(key);
-      req.onsuccess = () => {
-        const entry = req.result as CacheEntry<T> | undefined;
-        if (entry && Date.now() < entry.expiresAt) {
-          resolve(entry.data);
-        } else {
-          resolve(null);
-        }
-      };
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).get(key);
+      req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
@@ -215,13 +217,13 @@ async function idbGet<T>(key: string): Promise<T | null> {
   });
 }
 
-async function idbSet<T>(key: string, data: T, ttlMs: number): Promise<void> {
+async function idbPutStore<T>(storeName: string, key: string, value: T): Promise<void> {
   const db = await openIdb();
   if (!db) return;
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put({ data, expiresAt: Date.now() + ttlMs }, key);
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).put(value, key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
@@ -231,12 +233,14 @@ async function idbSet<T>(key: string, data: T, ttlMs: number): Promise<void> {
 }
 
 export async function clearBrowserCache(): Promise<void> {
-  memCache.clear();
+  kvMemCache.clear();
+  seriesMemCache.clear();
   const db = await openIdb();
   if (db) {
     try {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).clear();
+      const tx = db.transaction([IDB_KV_STORE, IDB_SERIES_STORE], 'readwrite');
+      tx.objectStore(IDB_KV_STORE).clear();
+      tx.objectStore(IDB_SERIES_STORE).clear();
     } catch {
       // ignore
     }
@@ -247,34 +251,487 @@ export async function clearBrowserCache(): Promise<void> {
   }
 }
 
-async function fetchJsonWithRetry<T>(path: string, signal?: AbortSignal, forceFresh = false): Promise<T> {
-  const base = await getApiBase();
-  const sep = path.includes('?') ? '&' : '?';
-  const freshParam = forceFresh && base === PROXY_FAPI_BASE ? `${sep}_fresh=1` : '';
-  const url = `${base}${path}${freshParam}`;
+// --- Abortable Sleep Helper ---
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-    try {
-      const resp = await fetch(url, { signal });
-      if (resp.status === 429 || resp.status === 418 || resp.status >= 500) {
-        const waitMs = 500 * (attempt + 1);
-        await new Promise((r) => setTimeout(r, waitMs));
-        continue;
+function estimateBinanceWeight(path: string): number {
+  if (path.startsWith('/v1/exchangeInfo')) return 1;
+  if (path.startsWith('/v1/ticker/24hr')) return 40;
+  if (path.startsWith('/v1/klines')) {
+    const qIdx = path.indexOf('?');
+    if (qIdx >= 0) {
+      const sp = new URLSearchParams(path.slice(qIdx + 1));
+      const limit = Number(sp.get('limit') || 500);
+      if (limit < 100) return 1;
+      if (limit < 500) return 2;
+      if (limit <= 1000) return 5;
+      return 10;
+    }
+    return 5;
+  }
+  return 1;
+}
+
+function pickOptimalKlineLimit(missingCandles: number): number {
+  if (missingCandles <= 95) return 99;     // weight 1
+  if (missingCandles <= 495) return 499;   // weight 2
+  if (missingCandles <= 995) return 1000;  // weight 5
+  return 1500;                             // weight 10
+}
+
+function parseBannedUntilMs(bodyText: string): number {
+  const m = /banned until (\d{10,16})/i.exec(bodyText);
+  if (!m) return 0;
+  const ts = Number(m[1]);
+  return Number.isFinite(ts) && ts > Date.now() ? ts : 0;
+}
+
+function parseRetryAfterMs(headerVal: string | null): number {
+  if (!headerVal) return 0;
+  const num = Number(headerVal);
+  if (Number.isFinite(num) && num > 0) return num * 1000;
+  const dt = Date.parse(headerVal);
+  if (Number.isFinite(dt) && dt > Date.now()) return dt - Date.now();
+  return 0;
+}
+
+// --- Global Unified Rate-Limited Request Scheduler ---
+class BinanceRequestScheduler {
+  private readonly maxConcurrency = 4;
+  private readonly weightBudget = 1350; // Conservative cap below Binance Futures 2400/min
+  private readonly throttleThreshold = 950;
+  private readonly windowMs = 60_000;
+
+  private active = 0;
+  private queue: Array<{
+    resolve: () => void;
+    reject: (err: unknown) => void;
+    signal?: AbortSignal;
+    onAbort?: () => void;
+  }> = [];
+
+  private weightEvents: Array<{ ts: number; weight: number }> = [];
+  private serverWeight1m: number | null = null;
+  private serverWeightAt = 0;
+
+  private cooldownUntil = 0;
+  private cooldownReason: string | null = null;
+  private consecutiveRateLimits = 0;
+
+  private paused = false;
+  private pauseWaiters: Array<() => void> = [];
+
+  private inflight = new Map<string, Promise<unknown>>();
+  private listeners = new Set<(t: SchedulerTelemetry) => void>();
+
+  private cacheHits = 0;
+  private networkRequests = 0;
+  private failedSymbols = 0;
+
+  public subscribe(listener: (t: SchedulerTelemetry) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public getSnapshot(): SchedulerTelemetry {
+    this.pruneWindow();
+    const now = Date.now();
+    const localW = this.localWindowWeight();
+    const freshServerW =
+      this.serverWeight1m !== null && now - this.serverWeightAt < this.windowMs
+        ? this.serverWeight1m
+        : null;
+    const effectiveW = Math.max(localW, freshServerW ?? 0);
+    const inCooldown = this.cooldownUntil > now;
+
+    let rateState: SchedulerTelemetry['rateState'] = 'normal';
+    if (this.paused) rateState = 'paused';
+    else if (inCooldown) rateState = 'cooldown';
+    else if (effectiveW >= this.throttleThreshold) rateState = 'throttled';
+
+    return {
+      activeRequests: this.active,
+      queuedRequests: this.queue.length,
+      usedWeight1m: effectiveW,
+      weightBudget: this.weightBudget,
+      serverWeight1m: freshServerW,
+      rateState,
+      cooldownUntil: inCooldown ? this.cooldownUntil : 0,
+      cooldownReason: inCooldown ? this.cooldownReason : null,
+      paused: this.paused,
+      cacheHits: this.cacheHits,
+      networkRequests: this.networkRequests,
+      failedSymbols: this.failedSymbols,
+    };
+  }
+
+  public resetSessionCounters(): void {
+    this.cacheHits = 0;
+    this.networkRequests = 0;
+    this.failedSymbols = 0;
+    this.emit();
+  }
+
+  public recordCacheHit(): void {
+    this.cacheHits++;
+    this.emit();
+  }
+
+  public recordFailedSymbol(): void {
+    this.failedSymbols++;
+    this.emit();
+  }
+
+  public setPaused(nextPaused: boolean): void {
+    if (this.paused === nextPaused) return;
+    this.paused = nextPaused;
+    if (!nextPaused) {
+      const waiters = this.pauseWaiters.splice(0, this.pauseWaiters.length);
+      for (const wake of waiters) wake();
+    }
+    this.emit();
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  private emit(): void {
+    const snap = this.getSnapshot();
+    for (const l of this.listeners) {
+      try {
+        l(snap);
+      } catch {
+        // ignore listener errors
       }
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status} for ${path}`);
-      }
-      return (await resp.json()) as T;
-    } catch (err) {
-      if ((err as Error)?.name === 'AbortError') throw err;
-      lastError = err;
-      await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
     }
   }
-  throw lastError instanceof Error ? lastError : new Error('Binance API request failed');
+
+  private pruneWindow(): void {
+    const cutoff = Date.now() - this.windowMs;
+    while (this.weightEvents.length > 0 && this.weightEvents[0].ts < cutoff) {
+      this.weightEvents.shift();
+    }
+  }
+
+  private localWindowWeight(): number {
+    this.pruneWindow();
+    let sum = 0;
+    for (let i = 0; i < this.weightEvents.length; i++) {
+      sum += this.weightEvents[i].weight;
+    }
+    return sum;
+  }
+
+  private effectiveUsedWeight(): number {
+    const localW = this.localWindowWeight();
+    const freshServerW =
+      this.serverWeight1m !== null && Date.now() - this.serverWeightAt < this.windowMs
+        ? this.serverWeight1m
+        : 0;
+    return Math.max(localW, freshServerW);
+  }
+
+  private async waitIfPaused(signal?: AbortSignal): Promise<void> {
+    while (this.paused) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      await new Promise<void>((resolve, reject) => {
+        const onWake = () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        };
+        const onAbort = () => {
+          const idx = this.pauseWaiters.indexOf(onWake);
+          if (idx >= 0) this.pauseWaiters.splice(idx, 1);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        this.pauseWaiters.push(onWake);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+  }
+
+  private async waitForSlot(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (this.active < this.maxConcurrency) {
+      this.active++;
+      this.emit();
+      return;
+    }
+    await new Promise<void>((resolve, reject) => {
+      const entry: {
+        resolve: () => void;
+        reject: (err: unknown) => void;
+        signal?: AbortSignal;
+        onAbort?: () => void;
+      } = { resolve, reject, signal };
+
+      if (signal) {
+        const onAbort = () => {
+          const idx = this.queue.indexOf(entry);
+          if (idx >= 0) this.queue.splice(idx, 1);
+          this.emit();
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        entry.onAbort = onAbort;
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      this.queue.push(entry);
+      this.emit();
+    });
+  }
+
+  private releaseSlot(): void {
+    this.active = Math.max(0, this.active - 1);
+    while (this.queue.length > 0 && this.active < this.maxConcurrency) {
+      const next = this.queue.shift()!;
+      if (next.signal && next.onAbort) {
+        next.signal.removeEventListener('abort', next.onAbort);
+      }
+      if (next.signal?.aborted) {
+        next.reject(new DOMException('Aborted', 'AbortError'));
+        continue;
+      }
+      this.active++;
+      next.resolve();
+    }
+    this.emit();
+  }
+
+  private async waitForBudgetAndCooldown(weight: number, signal?: AbortSignal): Promise<void> {
+    while (true) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      await this.waitIfPaused(signal);
+
+      const now = Date.now();
+      if (this.cooldownUntil > now) {
+        const remaining = this.cooldownUntil - now;
+        // If IP ban / cooldown is very long (> 45s), don't hang silently — surface cooldown error quickly
+        if (remaining > 45_000) {
+          throw new RateLimitCooldownError(this.cooldownUntil, this.cooldownReason || 'Binance 限流冷却中');
+        }
+        await abortableSleep(Math.min(remaining + 250, 5000), signal);
+        continue;
+      }
+
+      const used = this.effectiveUsedWeight();
+      if (used + weight > this.weightBudget) {
+        // Wait until oldest local weight event rolls off (or 1.2s if server-reported)
+        const oldest = this.weightEvents[0];
+        const waitMs = oldest ? Math.max(400, Math.min(4000, oldest.ts + this.windowMs - now + 150)) : 1500;
+        await abortableSleep(waitMs, signal);
+        continue;
+      }
+
+      if (used >= this.throttleThreshold) {
+        // Smooth adaptive pacing as we approach conservative ceiling
+        const ratio = (used - this.throttleThreshold) / Math.max(1, this.weightBudget - this.throttleThreshold);
+        const paceMs = Math.round(160 + ratio * 380);
+        await abortableSleep(paceMs, signal);
+      }
+
+      // Reserve weight
+      this.weightEvents.push({ ts: Date.now(), weight });
+      this.emit();
+      return;
+    }
+  }
+
+  public async fetchJson<T>(
+    path: string,
+    options: { signal?: AbortSignal; forceFresh?: boolean; priority?: 'high' | 'normal' } = {}
+  ): Promise<T> {
+    const { signal, forceFresh = false } = options;
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+    const dedupeKey = `${forceFresh ? 'F:' : ''}${path}`;
+    const existing = this.inflight.get(dedupeKey) as Promise<T> | undefined;
+    if (existing) {
+      // Allow caller to abort their own wait without cancelling the shared in-flight fetch
+      if (!signal) return existing;
+      return new Promise<T>((resolve, reject) => {
+        const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        existing.then(
+          (val) => {
+            signal.removeEventListener('abort', onAbort);
+            resolve(val);
+          },
+          (err) => {
+            signal.removeEventListener('abort', onAbort);
+            reject(err);
+          }
+        );
+      });
+    }
+
+    const workPromise = this.executeWithControl<T>(path, forceFresh, signal).finally(() => {
+      if (this.inflight.get(dedupeKey) === workPromise) {
+        this.inflight.delete(dedupeKey);
+      }
+    });
+
+    this.inflight.set(dedupeKey, workPromise);
+    return workPromise;
+  }
+
+  private async executeWithControl<T>(
+    path: string,
+    forceFresh: boolean,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const base = await getApiBase();
+    const sep = path.includes('?') ? '&' : '?';
+    const freshParam = forceFresh && base === PROXY_FAPI_BASE ? `${sep}_fresh=1` : '';
+    const url = `${base}${path}${freshParam}`;
+    const weight = estimateBinanceWeight(path);
+
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+      await this.waitForBudgetAndCooldown(weight, signal);
+      await this.waitForSlot(signal);
+
+      let timeoutId: number | undefined;
+      let reqCtrl: AbortController | undefined;
+      try {
+        reqCtrl = new AbortController();
+        const forwardAbort = () => reqCtrl?.abort();
+        signal?.addEventListener('abort', forwardAbort, { once: true });
+        timeoutId = window.setTimeout(() => reqCtrl?.abort(), 12_000);
+
+        this.networkRequests++;
+        this.emit();
+
+        const resp = await fetch(url, { signal: reqCtrl.signal });
+
+        signal?.removeEventListener('abort', forwardAbort);
+        window.clearTimeout(timeoutId);
+
+        // Sync Binance used weight header if readable (local proxy exposes it via Access-Control-Expose-Headers)
+        const usedWHeader = resp.headers.get('x-mbx-used-weight-1m');
+        if (usedWHeader) {
+          const parsed = Number(usedWHeader);
+          if (Number.isFinite(parsed) && parsed >= 0) {
+            this.serverWeight1m = parsed;
+            this.serverWeightAt = Date.now();
+          }
+        }
+
+        const proxyCooldownHeader = resp.headers.get('x-cooldown-until');
+        if (proxyCooldownHeader) {
+          const cd = Number(proxyCooldownHeader);
+          if (Number.isFinite(cd) && cd > this.cooldownUntil) {
+            this.cooldownUntil = cd;
+            this.cooldownReason = '代理上游处于限流冷却';
+          }
+        }
+
+        if (resp.status === 429 || resp.status === 418) {
+          const bodyText = await resp.text().catch(() => '');
+          this.consecutiveRateLimits++;
+          const retryAfterMs = parseRetryAfterMs(resp.headers.get('retry-after'));
+          const bannedUntilMs = parseBannedUntilMs(bodyText);
+          const jitter = Math.floor(500 + Math.random() * 1800);
+          const expBackoff =
+            resp.status === 418
+              ? 60_000 + jitter
+              : Math.min(60_000, 10_000 * Math.pow(2, Math.min(3, this.consecutiveRateLimits - 1))) + jitter;
+
+          const targetUntil = Math.max(
+            Date.now() + (retryAfterMs > 0 ? retryAfterMs + 800 : expBackoff),
+            bannedUntilMs > 0 ? bannedUntilMs + 1000 : 0
+          );
+          this.cooldownUntil = Math.max(this.cooldownUntil, targetUntil);
+          this.cooldownReason =
+            resp.status === 418
+              ? '触发 Binance 418 IP 冷却保护，已暂停队列防止封禁延长'
+              : '触发 Binance 429 速率保护，队列冷却后自动续传';
+          this.emit();
+
+          const remaining = this.cooldownUntil - Date.now();
+          if (resp.status === 418 || remaining > 45_000) {
+            throw new RateLimitCooldownError(this.cooldownUntil, this.cooldownReason);
+          }
+          // Wait through short cooldown before retrying
+          await abortableSleep(remaining + 200, signal);
+          continue;
+        }
+
+        if (resp.status >= 500) {
+          const backoff = 900 * Math.pow(2, attempt) + Math.floor(Math.random() * 450);
+          await abortableSleep(backoff, signal);
+          continue;
+        }
+
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status} for ${path}`);
+        }
+
+        // Success resets consecutive 429 counter
+        this.consecutiveRateLimits = 0;
+        const json = (await resp.json()) as T;
+        this.emit();
+        return json;
+      } catch (err) {
+        if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+        if (err instanceof RateLimitCooldownError) throw err;
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        lastError = err;
+        const backoff = 700 * Math.pow(2, attempt) + Math.floor(Math.random() * 400);
+        await abortableSleep(backoff, signal);
+      } finally {
+        this.releaseSlot();
+      }
+    }
+
+    throw lastError instanceof Error ? lastError : new Error('Binance API request failed');
+  }
 }
+
+export class RateLimitCooldownError extends Error {
+  public readonly cooldownUntil: number;
+  constructor(cooldownUntil: number, message: string) {
+    super(message);
+    this.name = 'RateLimitCooldownError';
+    this.cooldownUntil = cooldownUntil;
+  }
+}
+
+export const binanceScheduler = new BinanceRequestScheduler();
+
+export function subscribeSchedulerTelemetry(listener: (t: SchedulerTelemetry) => void): () => void {
+  return binanceScheduler.subscribe(listener);
+}
+
+export function setSchedulerPaused(paused: boolean): void {
+  binanceScheduler.setPaused(paused);
+}
+
+export function getSchedulerSnapshot(): SchedulerTelemetry {
+  return binanceScheduler.getSnapshot();
+}
+
+// --- Universe Metadata + Market Cap Enrichment ---
 
 interface RawExchangeSymbol {
   symbol: string;
@@ -293,18 +750,59 @@ interface RawTicker24h {
   priceChangePercent: string;
 }
 
-export async function fetchAllSymbolsMeta(forceFresh = false, signal?: AbortSignal): Promise<SymbolMeta[]> {
-  const key = 'universe-meta-v1';
+export interface SymbolsMetaResult {
+  symbols: SymbolMeta[];
+  marketCap: MarketCapSnapshot;
+}
+
+export async function fetchAllSymbolsMeta(
+  forceFresh = false,
+  signal?: AbortSignal
+): Promise<SymbolsMetaResult> {
+  const key = 'universe-meta-v2';
+  const base = await getApiBase();
+  const useLocalProxy = base === PROXY_FAPI_BASE;
+
   if (!forceFresh) {
-    const cached = memCache.get(key) as CacheEntry<SymbolMeta[]> | undefined;
-    if (cached && Date.now() < cached.expiresAt) return cached.data;
+    const cached = kvMemCache.get(key) as KvEntry<SymbolsMetaResult> | undefined;
+    if (cached && Date.now() < cached.expiresAt) {
+      binanceScheduler.recordCacheHit();
+      return cached.data;
+    }
   }
 
-  const [exchangeInfo, tickers] = await Promise.all([
-    fetchJsonWithRetry<{ symbols: RawExchangeSymbol[] }>('/v1/exchangeInfo', signal, forceFresh),
-    fetchJsonWithRetry<RawTicker24h[]>('/v1/ticker/24hr', signal, forceFresh),
-  ]);
+  // Fetch Binance metadata + MarketCap Top 250 in parallel (MarketCap never throws!)
+  const mcapPromise = getMarketCapSnapshot({ forceFresh, useLocalProxy });
 
+  let exchangeInfo: { symbols: RawExchangeSymbol[] } | null = null;
+  let tickers: RawTicker24h[] | null = null;
+
+  try {
+    const [ex, tk] = await Promise.all([
+      binanceScheduler.fetchJson<{ symbols: RawExchangeSymbol[] }>('/v1/exchangeInfo', {
+        signal,
+        forceFresh,
+      }),
+      binanceScheduler.fetchJson<RawTicker24h[]>('/v1/ticker/24hr', {
+        signal,
+        forceFresh,
+      }),
+    ]);
+    exchangeInfo = ex;
+    tickers = tk;
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    // Fallback to IndexedDB cached universe metadata if Binance is temporarily cooling down!
+    const idbCached = await idbGetStore<KvEntry<SymbolsMetaResult>>(IDB_KV_STORE, key);
+    if (idbCached?.data?.symbols?.length) {
+      kvMemCache.set(key, { data: idbCached.data, expiresAt: Date.now() + 60_000 });
+      binanceScheduler.recordCacheHit();
+      return idbCached.data;
+    }
+    throw err;
+  }
+
+  const mcapSnap = await mcapPromise;
   const tickerMap = new Map<string, RawTicker24h>();
   for (const t of tickers) {
     tickerMap.set(t.symbol, t);
@@ -327,19 +825,17 @@ export async function fetchAllSymbolsMeta(forceFresh = false, signal?: AbortSign
 
     const rawSub = Array.isArray(s.underlyingSubType) ? s.underlyingSubType : [];
     const sectors = rawSub.filter((tag) => tag !== 'Crypto');
-    const isGoldOrStable =
-      GOLD_AND_STABLE_SYMBOLS.has(s.symbol) ||
-      s.baseAsset === 'PAXG' ||
-      s.baseAsset === 'XAUT' ||
-      s.baseAsset === 'USDC' ||
-      s.baseAsset === 'USDE';
-
+    const isGoldOrStable = isStableOrGoldSymbol(s.symbol, s.baseAsset);
     const displayName = s.symbol.endsWith('USDT') ? s.symbol.slice(0, -4) : s.baseAsset;
+    const normalizedBase = normalizeBinanceBase(s.symbol, s.baseAsset);
+    const marketCapRank = resolveMarketCapRank(s.symbol, s.baseAsset, mcapSnap.ranks);
 
     results.push({
       symbol: s.symbol,
       baseAsset: s.baseAsset,
+      normalizedBase,
       displayName,
+      marketCapRank,
       quoteVolume24h,
       lastPrice,
       priceChangePercent24h,
@@ -352,25 +848,50 @@ export async function fetchAllSymbolsMeta(forceFresh = false, signal?: AbortSign
   }
 
   results.sort((a, b) => b.quoteVolume24h - a.quoteVolume24h);
-  memCache.set(key, { data: results, expiresAt: Date.now() + 60_000 });
-  return results;
+  const payload: SymbolsMetaResult = { symbols: results, marketCap: mcapSnap };
+  kvMemCache.set(key, { data: payload, expiresAt: Date.now() + 90_000 });
+  idbPutStore(IDB_KV_STORE, key, { data: payload, expiresAt: Date.now() + 24 * 3600_000 }).catch(
+    () => {}
+  );
+  return payload;
 }
 
 export function filterUniverse(allSymbols: SymbolMeta[], config: UniverseConfig): SymbolMeta[] {
   const minVol = config.minVolumeMillions * 1_000_000;
+  const rankCap = marketCapTierLimit(config.marketCapTier);
+
   const filtered = allSymbols.filter((s) => {
     if (s.symbol === 'BTCUSDT') return true;
     if (!config.includeTradFi && s.isTradFi) return false;
     if (config.excludeGoldAndStable && s.isGoldOrStable) return false;
     if (s.quoteVolume24h < minVol) return false;
+    if (rankCap !== null) {
+      if (s.marketCapRank === null || s.marketCapRank > rankCap) return false;
+    }
     return true;
   });
 
-  // Always keep BTCUSDT first, then up to maxCoins - 1 alts
   const btc = filtered.find((s) => s.symbol === 'BTCUSDT');
-  const alts = filtered.filter((s) => s.symbol !== 'BTCUSDT').slice(0, Math.max(10, config.maxCoins - 1));
-  return btc ? [btc, ...alts] : alts;
+  const alts = filtered.filter((s) => s.symbol !== 'BTCUSDT');
+
+  if (rankCap !== null) {
+    // Sort by market cap rank ascending so highest-cap mainstream coins load first
+    alts.sort((a, b) => {
+      const ra = a.marketCapRank ?? 999999;
+      const rb = b.marketCapRank ?? 999999;
+      if (ra !== rb) return ra - rb;
+      return b.quoteVolume24h - a.quoteVolume24h;
+    });
+    return btc ? [btc, ...alts] : alts;
+  }
+
+  // 'all' tier respects maxCoins sorted by 24h volume
+  alts.sort((a, b) => b.quoteVolume24h - a.quoteVolume24h);
+  const capped = alts.slice(0, Math.max(10, config.maxCoins - 1));
+  return btc ? [btc, ...capped] : capped;
 }
+
+// --- Incremental (Symbol x Interval) Candle Cache + Fetcher ---
 
 type RawKline = [
   number, string, string, string, string, string,
@@ -395,7 +916,24 @@ function parseCandles(raw: RawKline[]): Candle[] {
   return out;
 }
 
-export async function fetchSymbolKlines(
+function mergeCandleArrays(existing: Candle[], incoming: Candle[]): Candle[] {
+  if (existing.length === 0) return incoming.slice().sort((a, b) => a.time - b.time);
+  if (incoming.length === 0) return existing;
+  const byTime = new Map<number, Candle>();
+  for (let i = 0; i < existing.length; i++) byTime.set(existing[i].time, existing[i]);
+  for (let i = 0; i < incoming.length; i++) byTime.set(incoming[i].time, incoming[i]);
+  const merged = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+  if (merged.length > MAX_STORED_CANDLES) {
+    return merged.slice(merged.length - MAX_STORED_CANDLES);
+  }
+  return merged;
+}
+
+function sliceCandles(candles: Candle[], startTime: number, endTime: number): Candle[] {
+  return candles.filter((c) => c.time >= startTime && c.time <= endTime);
+}
+
+async function fetchKlineRangeRaw(
   symbol: string,
   interval: BinanceInterval,
   startTime: number,
@@ -404,37 +942,26 @@ export async function fetchSymbolKlines(
   forceFresh = false
 ): Promise<Candle[]> {
   const stepMs = intervalToMs(interval);
-  // Quantize cache key to candle grid so slight timestamp shifts reuse cached klines!
-  const alignedStart = Math.floor(startTime / stepMs) * stepMs;
-  const alignedEnd = Math.ceil(endTime / stepMs) * stepMs;
-  const isHistorical = Date.now() - alignedEnd > 15 * 60_000;
-  const ttlMs = isHistorical ? 12 * 3600_000 : 90_000;
-  const key = `kl:${symbol}:${interval}:${alignedStart}:${alignedEnd}`;
-
-  if (!forceFresh) {
-    const mem = memCache.get(key) as CacheEntry<Candle[]> | undefined;
-    if (mem && Date.now() < mem.expiresAt) return mem.data;
-    const disk = await idbGet<Candle[]>(key);
-    if (disk) {
-      memCache.set(key, { data: disk, expiresAt: Date.now() + ttlMs });
-      return disk;
-    }
-  }
-
   const all: Candle[] = [];
-  let cursor = alignedStart;
+  let cursor = startTime;
   let guard = 0;
 
-  while (cursor < alignedEnd && guard < 8) {
+  while (cursor <= endTime && guard < 6) {
     guard++;
+    const estCandles = Math.max(1, Math.ceil((endTime - cursor) / stepMs) + 2);
+    const limit = pickOptimalKlineLimit(estCandles);
     const params = new URLSearchParams({
       symbol,
       interval,
       startTime: String(cursor),
-      endTime: String(alignedEnd),
-      limit: '1500',
+      endTime: String(endTime),
+      limit: String(limit),
     });
-    const raw = await fetchJsonWithRetry<RawKline[]>(`/v1/klines?${params.toString()}`, signal, forceFresh);
+
+    const raw = await binanceScheduler.fetchJson<RawKline[]>(`/v1/klines?${params.toString()}`, {
+      signal,
+      forceFresh,
+    });
     if (!Array.isArray(raw) || raw.length === 0) break;
     const parsed = parseCandles(raw);
     for (const c of parsed) {
@@ -442,13 +969,174 @@ export async function fetchSymbolKlines(
         all.push(c);
       }
     }
-    if (raw.length < 1500) break;
+    if (raw.length < limit) break;
     cursor = parsed[parsed.length - 1].time + stepMs;
   }
 
-  memCache.set(key, { data: all, expiresAt: Date.now() + ttlMs });
-  idbSet(key, all, ttlMs).catch(() => {});
   return all;
+}
+
+export interface KlineFetchResult {
+  candles: Candle[];
+  fromCache: boolean;
+}
+
+export async function fetchSymbolKlines(
+  symbol: string,
+  interval: BinanceInterval,
+  startTime: number,
+  endTime: number,
+  signal?: AbortSignal,
+  forceFresh = false
+): Promise<KlineFetchResult> {
+  const stepMs = intervalToMs(interval);
+  const alignedStart = Math.floor(startTime / stepMs) * stepMs;
+  const alignedEnd = Math.ceil(endTime / stepMs) * stepMs;
+  const seriesKey = `${symbol}:${interval}`;
+
+  let stored = forceFresh ? null : seriesMemCache.get(seriesKey) ?? null;
+  if (!stored && !forceFresh) {
+    stored = await idbGetStore<StoredCandleSeries>(IDB_SERIES_STORE, seriesKey);
+    if (stored && stored.candles?.length) {
+      seriesMemCache.set(seriesKey, stored);
+    }
+  }
+
+  const now = Date.now();
+  const isLiveTail = now - alignedEnd < Math.max(15 * 60_000, stepMs * 2);
+
+  if (stored && stored.candles.length > 0 && !forceFresh) {
+    const coversHead = alignedStart >= stored.minTime - stepMs;
+    const tailFreshEnough = !isLiveTail || now - stored.updatedAt < 90_000;
+    const coversTail = alignedEnd <= stored.maxTime + stepMs * 2 && tailFreshEnough;
+
+    if (coversHead && coversTail) {
+      binanceScheduler.recordCacheHit();
+      return {
+        candles: sliceCandles(stored.candles, alignedStart, alignedEnd),
+        fromCache: true,
+      };
+    }
+
+    // Incremental fetch: ONLY request missing head and/or tail gap!
+    let merged = stored.candles;
+    let minTime = stored.minTime;
+    let maxTime = stored.maxTime;
+    let fetchedAny = false;
+
+    try {
+      if (!coversHead && alignedStart < stored.minTime) {
+        const headEnd = Math.min(alignedEnd, stored.minTime - stepMs);
+        if (headEnd >= alignedStart) {
+          const headCandles = await fetchKlineRangeRaw(
+            symbol,
+            interval,
+            alignedStart,
+            headEnd,
+            signal,
+            false
+          );
+          if (headCandles.length > 0) {
+            merged = mergeCandleArrays(merged, headCandles);
+            fetchedAny = true;
+          }
+          // Even if coin was listed later than alignedStart, mark minTime to avoid re-querying empty pre-listing period
+          minTime = Math.min(minTime, alignedStart);
+        }
+      }
+
+      if (!coversTail) {
+        const tailStart = Math.max(alignedStart, stored.maxTime - stepMs * 2);
+        const tailCandles = await fetchKlineRangeRaw(
+          symbol,
+          interval,
+          tailStart,
+          alignedEnd,
+          signal,
+          false
+        );
+        if (tailCandles.length > 0) {
+          merged = mergeCandleArrays(merged, tailCandles);
+          fetchedAny = true;
+        }
+        maxTime = Math.max(maxTime, alignedEnd);
+      }
+
+      const nextStored: StoredCandleSeries = {
+        candles: merged,
+        minTime: Math.min(minTime, merged[0]?.time ?? alignedStart),
+        maxTime: Math.max(maxTime, merged[merged.length - 1]?.time ?? alignedEnd),
+        updatedAt: Date.now(),
+      };
+      seriesMemCache.set(seriesKey, nextStored);
+      idbPutStore(IDB_SERIES_STORE, seriesKey, nextStored).catch(() => {});
+
+      return {
+        candles: sliceCandles(merged, alignedStart, alignedEnd),
+        fromCache: !fetchedAny,
+      };
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') throw err;
+      // Graceful degradation: if tail refresh hits rate limit, still return cached slice!
+      const fallbackSlice = sliceCandles(stored.candles, alignedStart, alignedEnd);
+      if (fallbackSlice.length >= 2) {
+        binanceScheduler.recordCacheHit();
+        return { candles: fallbackSlice, fromCache: true };
+      }
+      throw err;
+    }
+  }
+
+  // Full fetch for uncached (symbol, interval)
+  const fresh = await fetchKlineRangeRaw(symbol, interval, alignedStart, alignedEnd, signal, forceFresh);
+  const nextStored: StoredCandleSeries = {
+    candles: fresh,
+    minTime: fresh.length > 0 ? Math.min(alignedStart, fresh[0].time) : alignedStart,
+    maxTime: fresh.length > 0 ? Math.max(alignedEnd, fresh[fresh.length - 1].time) : alignedEnd,
+    updatedAt: Date.now(),
+  };
+  if (fresh.length > 0) {
+    seriesMemCache.set(seriesKey, nextStored);
+    idbPutStore(IDB_SERIES_STORE, seriesKey, nextStored).catch(() => {});
+  }
+  return {
+    candles: sliceCandles(fresh, alignedStart, alignedEnd),
+    fromCache: false,
+  };
+}
+
+/**
+ * Synchronous check to inspect already-in-memory candles for a list of symbols
+ * so UI can render cached coins instantaneously before any network request fires.
+ */
+export function getCachedKlinesSync(
+  symbols: string[],
+  interval: BinanceInterval,
+  startTime: number,
+  endTime: number
+): Map<string, Candle[]> {
+  const out = new Map<string, Candle[]>();
+  const stepMs = intervalToMs(interval);
+  const alignedStart = Math.floor(startTime / stepMs) * stepMs;
+  const alignedEnd = Math.ceil(endTime / stepMs) * stepMs;
+
+  for (const sym of symbols) {
+    const stored = seriesMemCache.get(`${sym}:${interval}`);
+    if (!stored || stored.candles.length < 2) continue;
+    const sliced = sliceCandles(stored.candles, alignedStart, alignedEnd);
+    if (sliced.length >= 2) {
+      out.set(sym, sliced);
+    }
+  }
+  return out;
+}
+
+export interface BatchKlinesProgress {
+  completed: number;
+  total: number;
+  latestSymbol: string;
+  cacheHits: number;
+  failedCount: number;
 }
 
 export async function fetchBatchKlines(
@@ -456,39 +1144,59 @@ export async function fetchBatchKlines(
   interval: BinanceInterval,
   startTime: number,
   endTime: number,
-  onProgress: (completed: number, total: number, latestSymbol: string) => void,
+  onProgress: (p: BatchKlinesProgress) => void,
+  onChunk?: (symbol: string, candles: Candle[]) => void,
   signal?: AbortSignal,
-  forceFresh = false,
-  concurrency = 10
-): Promise<Map<string, Candle[]>> {
+  forceFresh = false
+): Promise<{ results: Map<string, Candle[]>; failedCount: number; cooldownHit: boolean }> {
   const results = new Map<string, Candle[]>();
   const total = symbols.length;
   let nextIdx = 0;
   let completed = 0;
+  let cacheHits = 0;
+  let failedCount = 0;
+  let cooldownHit = false;
+
+  // Worker pool size matches scheduler concurrency (4) — never floods Binance!
+  const workerCount = Math.min(4, total);
 
   async function worker() {
     while (nextIdx < total) {
       if (signal?.aborted) return;
+      if (cooldownHit) return;
+
       const myIdx = nextIdx++;
       const sym = symbols[myIdx];
       try {
-        const candles = await fetchSymbolKlines(sym, interval, startTime, endTime, signal, forceFresh);
-        if (candles.length > 0) {
-          results.set(sym, candles);
+        const res = await fetchSymbolKlines(sym, interval, startTime, endTime, signal, forceFresh);
+        if (res.fromCache) cacheHits++;
+        if (res.candles.length > 0) {
+          results.set(sym, res.candles);
+          onChunk?.(sym, res.candles);
         }
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') return;
-        // Skip failed single symbol gracefully without breaking the whole scan
+        if (err instanceof RateLimitCooldownError) {
+          cooldownHit = true;
+          return;
+        }
+        failedCount++;
+        binanceScheduler.recordFailedSymbol();
       } finally {
-        completed++;
-        if (!signal?.aborted) {
-          onProgress(completed, total, sym);
+        if (!signal?.aborted && !cooldownHit) {
+          completed++;
+          onProgress({
+            completed,
+            total,
+            latestSymbol: sym,
+            cacheHits,
+            failedCount,
+          });
         }
       }
     }
   }
 
-  const workers = Array.from({ length: Math.min(concurrency, total) }, () => worker());
-  await Promise.all(workers);
-  return results;
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return { results, failedCount, cooldownHit };
 }

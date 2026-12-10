@@ -12,6 +12,7 @@ interface ScreenerTableProps {
 }
 
 type SortKey =
+  | 'marketCapRank'
   | 'leg1Return'
   | 'leg2Return'
   | 'fullReturn'
@@ -39,7 +40,7 @@ export const ScreenerTable: React.FC<ScreenerTableProps> = ({
       setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
     } else {
       setSortKey(key);
-      setSortDir(key === 'leg1MaxDrawdown' || key === 'leg2DrawdownFromPeak' ? 'desc' : 'desc');
+      setSortDir(key === 'marketCapRank' ? 'asc' : 'desc');
     }
   };
 
@@ -50,11 +51,17 @@ export const ScreenerTable: React.FC<ScreenerTableProps> = ({
           (c) =>
             c.displayName.toUpperCase().includes(q) ||
             c.symbol.toUpperCase().includes(q) ||
-            c.sectors.some((s) => s.toUpperCase().includes(q))
+            c.sectors.some((s) => s.toUpperCase().includes(q)) ||
+            (c.marketCapRank !== null && `#${c.marketCapRank}`.includes(q))
         )
       : analyses;
 
     const sorted = [...list].sort((a, b) => {
+      if (sortKey === 'marketCapRank') {
+        const ra = a.marketCapRank ?? 999999;
+        const rb = b.marketCapRank ?? 999999;
+        return sortDir === 'asc' ? ra - rb : rb - ra;
+      }
       const va = a[sortKey] ?? -999;
       const vb = b[sortKey] ?? -999;
       return sortDir === 'desc' ? Number(vb) - Number(va) : Number(va) - Number(vb);
@@ -68,7 +75,7 @@ export const ScreenerTable: React.FC<ScreenerTableProps> = ({
   };
 
   return (
-    <section className="screener-card">
+    <section className="screener-card" data-mod="MATRIX_ALL">
       <div className="screener-toolbar">
         <div className="search-input-wrap">
           <Search size={14} />
@@ -76,7 +83,7 @@ export const ScreenerTable: React.FC<ScreenerTableProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索标的或板块（如 AVAAI、STRK、AI、Meme、Layer-1）"
+            placeholder="搜索标的 / 板块 / 市值排名（如 SOL、PEPE、AI、#12）"
             aria-label="搜索标的或板块"
           />
           {query && (
@@ -85,7 +92,9 @@ export const ScreenerTable: React.FC<ScreenerTableProps> = ({
             </button>
           )}
         </div>
-        <span className="screener-count">共 {rows.length} 个符合条件的山寨永续合约 · 点击任意行查看与 BTC 叠加对比</span>
+        <span className="screener-count">
+          共 {rows.length} 个符合条件的山寨永续合约 · 点击任意行查看与 BTC 叠加对比
+        </span>
       </div>
 
       <div className="screener-scroll">
@@ -94,41 +103,68 @@ export const ScreenerTable: React.FC<ScreenerTableProps> = ({
             <tr>
               <th className="col-rank">#</th>
               <th className="col-sym">标的 / 板块</th>
+              <th className="col-num sortable" onClick={() => toggleSort('marketCapRank')}>
+                <span>
+                  市值 <SortIcon col="marketCapRank" />
+                </span>
+              </th>
               {hasSplit && (
                 <th className="col-num sortable" onClick={() => toggleSort('leg1Return')}>
-                  <span>{regime.regime === 'v-rebound' ? '跌段涨跌' : '首段涨跌'} <SortIcon col="leg1Return" /></span>
+                  <span>
+                    {regime.regime === 'v-rebound' ? '跌段涨跌' : '首段涨跌'}{' '}
+                    <SortIcon col="leg1Return" />
+                  </span>
                 </th>
               )}
               {hasSplit && (
                 <th className="col-num sortable" onClick={() => toggleSort('leg2Return')}>
-                  <span>{regime.regime === 'v-rebound' ? '反弹净涨' : '次段涨跌'} <SortIcon col="leg2Return" /></span>
+                  <span>
+                    {regime.regime === 'v-rebound' ? '反弹净涨' : '次段涨跌'}{' '}
+                    <SortIcon col="leg2Return" />
+                  </span>
                 </th>
               )}
               <th className="col-num sortable" onClick={() => toggleSort('fullReturn')}>
-                <span>全段涨跌 <SortIcon col="fullReturn" /></span>
+                <span>
+                  全段涨跌 <SortIcon col="fullReturn" />
+                </span>
               </th>
               <th className="col-num sortable" onClick={() => toggleSort('alphaFull')}>
-                <span>超 BTC(pp) <SortIcon col="alphaFull" /></span>
+                <span>
+                  超 BTC(pp) <SortIcon col="alphaFull" />
+                </span>
               </th>
               <th className="col-num sortable" onClick={() => toggleSort('leg1MaxDrawdown')}>
-                <span>{hasSplit ? '首段最大回撤' : '最大回撤'} <SortIcon col="leg1MaxDrawdown" /></span>
+                <span>
+                  {hasSplit ? '首段最大回撤' : '最大回撤'} <SortIcon col="leg1MaxDrawdown" />
+                </span>
               </th>
               <th className="col-num sortable" onClick={() => toggleSort('selfLowToHigh')}>
-                <span>自低点弹性 <SortIcon col="selfLowToHigh" /></span>
+                <span>
+                  自低点弹性 <SortIcon col="selfLowToHigh" />
+                </span>
               </th>
               {hasSplit && (
                 <th className="col-num sortable" onClick={() => toggleSort('leg2DrawdownFromPeak')}>
-                  <span>反弹高位回吐 <SortIcon col="leg2DrawdownFromPeak" /></span>
+                  <span>
+                    反弹高位回吐 <SortIcon col="leg2DrawdownFromPeak" />
+                  </span>
                 </th>
               )}
               <th className="col-num sortable" onClick={() => toggleSort('leg1Efficiency')}>
-                <span>方向效率 <SortIcon col="leg1Efficiency" /></span>
+                <span>
+                  方向效率 <SortIcon col="leg1Efficiency" />
+                </span>
               </th>
               <th className="col-num sortable" onClick={() => toggleSort('betaToBtc')}>
-                <span>Beta <SortIcon col="betaToBtc" /></span>
+                <span>
+                  Beta <SortIcon col="betaToBtc" />
+                </span>
               </th>
               <th className="col-num sortable" onClick={() => toggleSort('quoteVolume24h')}>
-                <span>24h 成交额 <SortIcon col="quoteVolume24h" /></span>
+                <span>
+                  24h 成交额 <SortIcon col="quoteVolume24h" />
+                </span>
               </th>
               <th className="col-spark">全段走势</th>
             </tr>
@@ -146,6 +182,13 @@ export const ScreenerTable: React.FC<ScreenerTableProps> = ({
                     <span className="sym-name">{c.displayName}</span>
                     <span className="sym-sector">{c.sectors[0]}</span>
                   </div>
+                </td>
+                <td className="col-num">
+                  {c.marketCapRank !== null ? (
+                    <span className="mc-rank-tag">#{c.marketCapRank}</span>
+                  ) : (
+                    <span className="val-neutral">—</span>
+                  )}
                 </td>
                 {hasSplit && (
                   <td className={`col-num ${c.leg1Return >= 0 ? 'val-pos' : 'val-neg'}`}>

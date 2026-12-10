@@ -8,6 +8,33 @@ export type RegimeType = 'v-rebound' | 'inv-v-pullback' | 'single-down' | 'singl
 
 export type ViewTab = 'boards' | 'table' | 'scatter';
 
+export type MarketCapTier = 'top50' | 'top100' | 'top200' | 'all';
+
+export type MarketCapSource = 'coingecko' | 'coinpaprika' | 'static-fallback';
+
+export interface MarketCapSnapshot {
+  ranks: Record<string, number>;
+  source: MarketCapSource;
+  updatedAt: number;
+  fromCache: boolean;
+  stale?: boolean;
+}
+
+export interface SchedulerTelemetry {
+  activeRequests: number;
+  queuedRequests: number;
+  usedWeight1m: number;
+  weightBudget: number;
+  serverWeight1m: number | null;
+  rateState: 'normal' | 'throttled' | 'cooldown' | 'paused';
+  cooldownUntil: number;
+  cooldownReason: string | null;
+  paused: boolean;
+  cacheHits: number;
+  networkRequests: number;
+  failedSymbols: number;
+}
+
 export interface Candle {
   time: number;       // openTime ms
   closeTime: number;  // closeTime ms
@@ -22,7 +49,9 @@ export interface Candle {
 export interface SymbolMeta {
   symbol: string;
   baseAsset: string;
+  normalizedBase: string;
   displayName: string;
+  marketCapRank: number | null;
   quoteVolume24h: number;
   lastPrice: number;
   priceChangePercent24h: number;
@@ -34,6 +63,7 @@ export interface SymbolMeta {
 }
 
 export interface UniverseConfig {
+  marketCapTier: MarketCapTier;
   minVolumeMillions: number;
   maxCoins: number;
   excludeGoldAndStable: boolean;
@@ -80,6 +110,7 @@ export interface BtcRegimeSummary {
 export interface CoinAnalysis {
   symbol: string;
   displayName: string;
+  marketCapRank: number | null;
   sectors: string[];
   quoteVolume24h: number;
   lastPrice: number;
@@ -142,6 +173,7 @@ export interface BoardRow {
   rank: number;
   symbol: string;
   displayName: string;
+  marketCapRank: number | null;
   sectors: string[];
   values: Record<string, number | string | null>;
   spark: number[];

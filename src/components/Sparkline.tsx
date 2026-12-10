@@ -44,9 +44,13 @@ export const Sparkline: React.FC<SparklineProps> = React.memo(
     ).toFixed(1)} L${coords[0][0].toFixed(1)},${(height - padY).toFixed(1)} Z`;
 
     const stroke =
-      tone === 'negative' ? '#A83226' : tone === 'neutral' ? '#3D4B43' : '#18794E';
+      tone === 'negative' ? '#C81E1E' : tone === 'neutral' ? '#000000' : '#007A3D';
     const fill =
-      tone === 'negative' ? '#A83226' : tone === 'neutral' ? '#3D4B43' : '#18794E';
+      tone === 'negative'
+        ? 'rgba(200, 30, 30, 0.11)'
+        : tone === 'neutral'
+        ? 'rgba(0, 0, 0, 0.08)'
+        : 'rgba(0, 122, 61, 0.11)';
 
     const pivotX =
       pivotFrac !== null && pivotFrac > 0.03 && pivotFrac < 0.97
@@ -62,35 +66,30 @@ export const Sparkline: React.FC<SparklineProps> = React.memo(
         viewBox={`0 0 ${width} ${height}`}
         className="sparkline-svg"
         aria-hidden="true"
+        data-uid={uid}
       >
-        <defs>
-          <linearGradient id={`sp-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={fill} stopOpacity="0.16" />
-            <stop offset="100%" stopColor={fill} stopOpacity="0.01" />
-          </linearGradient>
-        </defs>
-        <path d={areaPath} fill={`url(#sp-${uid})`} />
+        <path d={areaPath} fill={fill} />
         {pivotX !== null && (
           <line
             x1={pivotX}
             y1={1.5}
             x2={pivotX}
             y2={height - 1.5}
-            stroke="#C85A17"
-            strokeWidth="0.9"
+            stroke="#D9480F"
+            strokeWidth="1"
             strokeDasharray="2 1.8"
-            opacity="0.7"
+            opacity="0.85"
           />
         )}
         <path
           d={linePath}
           fill="none"
           stroke={stroke}
-          strokeWidth="1.25"
-          strokeLinejoin="round"
-          strokeLinecap="round"
+          strokeWidth="1.5"
+          strokeLinejoin="miter"
+          strokeLinecap="square"
         />
-        <circle cx={lastPt[0]} cy={lastPt[1]} r="1.5" fill={stroke} />
+        <rect x={lastPt[0] - 1.75} y={lastPt[1] - 1.75} width="3.5" height="3.5" fill={stroke} />
       </svg>
     );
   }

@@ -19,8 +19,8 @@ interface CoinDrawerProps {
 }
 
 const W = 540;
-const H = 220;
-const PAD = { top: 20, right: 54, bottom: 26, left: 10 };
+const H = 224;
+const PAD = { top: 20, right: 56, bottom: 26, left: 10 };
 
 export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, onClose }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -74,7 +74,9 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
     .join(' ');
 
   const pivotRel =
-    regime.pivotIdx !== null ? Math.max(0, Math.min(chartData.n - 1, regime.pivotIdx - regime.startIdx)) : null;
+    regime.pivotIdx !== null
+      ? Math.max(0, Math.min(chartData.n - 1, regime.pivotIdx - regime.startIdx))
+      : null;
 
   const yTicks = [0, 0.33, 0.67, 1].map((t) => chartData.lo + t * (chartData.hi - chartData.lo));
 
@@ -82,14 +84,22 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
   const hCoinRet = chartData.coinNorm[hIdx];
   const hBtcRet = chartData.btcNorm[hIdx];
   const hSpread = (hCoinRet - hBtcRet) * 100;
+  const coinLineColor = coin.fullReturn >= 0 ? '#007A3D' : '#C81E1E';
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="coin-drawer" onClick={(e) => e.stopPropagation()} aria-label={`${coin.displayName} 详情`}>
+      <aside
+        className="coin-drawer"
+        onClick={(e) => e.stopPropagation()}
+        aria-label={`${coin.displayName} 详情`}
+      >
         <header className="drawer-head">
           <div>
             <div className="drawer-title-row">
               <h2>{coin.displayName}</h2>
+              {coin.marketCapRank !== null && (
+                <span className="mc-rank-tag mc-rank-tag-inv">MC #{coin.marketCapRank}</span>
+              )}
               <span className="drawer-symbol-sub">{coin.symbol}</span>
               {coin.sectors.map((s) => (
                 <span key={s} className="sector-badge">
@@ -120,7 +130,7 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
 
         {appearances.length > 0 && (
           <div className="drawer-badges">
-            <span className="drawer-badges-label">本次上榜：</span>
+            <span className="drawer-badges-label">本次上榜 //</span>
             {appearances.map((a) => (
               <span key={a.title} className={`rank-pill rank-pill-${a.accent}`}>
                 #{a.rank} {a.title}
@@ -133,7 +143,7 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
           <div className="drawer-chart-legend">
             <div className="legend-left">
               <span className="legend-item">
-                <i className="swatch swatch-coin" /> {coin.displayName}{' '}
+                <i className="swatch" style={{ background: coinLineColor }} /> {coin.displayName}{' '}
                 <strong className={hCoinRet >= 0 ? 'txt-pos' : 'txt-neg'}>{formatPct(hCoinRet)}</strong>
               </span>
               <span className="legend-item">
@@ -165,7 +175,7 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
           >
             {yTicks.map((t, idx) => (
               <g key={idx}>
-                <line x1={PAD.left} y1={yOf(t)} x2={W - PAD.right} y2={yOf(t)} stroke="#E6EAE5" />
+                <line x1={PAD.left} y1={yOf(t)} x2={W - PAD.right} y2={yOf(t)} stroke="#E0E0E0" />
                 <text x={W - PAD.right + 6} y={yOf(t) + 3.5} className="axis-label">
                   {formatPct(t, true, 0)}
                 </text>
@@ -178,8 +188,10 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
               y1={yOf(0)}
               x2={W - PAD.right}
               y2={yOf(0)}
-              stroke="#B7C2B9"
-              strokeWidth="1"
+              stroke="#000000"
+              strokeWidth="1.1"
+              strokeDasharray="3 3"
+              opacity="0.55"
             />
 
             {/* BTC Pivot marker */}
@@ -189,21 +201,21 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
                 y1={PAD.top}
                 x2={xOf(pivotRel)}
                 y2={H - PAD.bottom}
-                stroke="#C85A17"
-                strokeWidth="1.2"
+                stroke="#D9480F"
+                strokeWidth="1.5"
                 strokeDasharray="4 3"
               />
             )}
 
             {/* BTC line */}
-            <path d={btcPath} fill="none" stroke="#859289" strokeWidth="1.6" strokeDasharray="4 2.5" />
+            <path d={btcPath} fill="none" stroke="#555555" strokeWidth="1.6" strokeDasharray="4 2.5" />
             {/* Coin line */}
             <path
               d={coinPath}
               fill="none"
-              stroke={coin.fullReturn >= 0 ? '#16794B' : '#A83226'}
-              strokeWidth="2.1"
-              strokeLinejoin="round"
+              stroke={coinLineColor}
+              strokeWidth="2.3"
+              strokeLinejoin="miter"
             />
 
             {hoverIdx !== null && (
@@ -213,17 +225,18 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
                   y1={PAD.top}
                   x2={xOf(hIdx)}
                   y2={H - PAD.bottom}
-                  stroke="#5F6D64"
+                  stroke="#000000"
                   strokeWidth="1"
                   strokeDasharray="2 2"
                 />
-                <circle cx={xOf(hIdx)} cy={yOf(hBtcRet)} r="3" fill="#859289" />
-                <circle
-                  cx={xOf(hIdx)}
-                  cy={yOf(hCoinRet)}
-                  r="4"
-                  fill={coin.fullReturn >= 0 ? '#16794B' : '#A83226'}
-                  stroke="#FFFFFF"
+                <rect x={xOf(hIdx) - 3} y={yOf(hBtcRet) - 3} width="6" height="6" fill="#555555" />
+                <rect
+                  x={xOf(hIdx) - 4}
+                  y={yOf(hCoinRet) - 4}
+                  width="8"
+                  height="8"
+                  fill={coinLineColor}
+                  stroke="#000000"
                   strokeWidth="1.5"
                 />
               </g>
@@ -245,7 +258,9 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
               {regime.pivotTime ? formatPct(coin.leg1Return) : formatPct(coin.fullMaxDrawdown)}
             </strong>
             <small>
-              {regime.pivotTime ? `超 BTC ${formatPP(coin.alphaLeg1)} pp` : `振幅 ${formatPct(coin.fullAmplitude, false)}`}
+              {regime.pivotTime
+                ? `超 BTC ${formatPP(coin.alphaLeg1)} pp`
+                : `振幅 ${formatPct(coin.fullAmplitude, false)}`}
             </small>
           </div>
           {regime.pivotTime && (

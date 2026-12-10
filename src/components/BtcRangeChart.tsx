@@ -207,8 +207,8 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
 
   const leg1Positive = (regime?.leg1Return ?? 0) >= 0;
   const leg2Positive = (regime?.leg2Return ?? 0) >= 0;
-  const leg1Color = leg1Positive ? '#16794B' : '#A83226';
-  const leg2Color = leg2Positive ? '#16794B' : '#A83226';
+  const leg1Color = leg1Positive ? '#007A3D' : '#C81E1E';
+  const leg2Color = leg2Positive ? '#007A3D' : '#C81E1E';
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (n < 3) return;
@@ -361,7 +361,7 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
       : 'cursor-crosshair';
 
   return (
-    <section className="btc-slicer-card">
+    <section className="btc-slicer-card" data-mod="SYS_BTC_SLICER">
       <div className="slicer-topbar">
         <div className="slicer-title-group">
           <span className="slicer-eyebrow">BTCUSDT 永续 · {intervalLabel}</span>
@@ -534,20 +534,20 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
         >
           <defs>
             <linearGradient id="leg1-fill-pos" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#16794B" stopOpacity="0.16" />
-              <stop offset="100%" stopColor="#16794B" stopOpacity="0.02" />
+              <stop offset="0%" stopColor="#007A3D" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#007A3D" stopOpacity="0.02" />
             </linearGradient>
             <linearGradient id="leg1-fill-neg" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#A83226" stopOpacity="0.14" />
-              <stop offset="100%" stopColor="#A83226" stopOpacity="0.02" />
+              <stop offset="0%" stopColor="#C81E1E" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#C81E1E" stopOpacity="0.02" />
             </linearGradient>
             <linearGradient id="leg2-fill-pos" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#16794B" stopOpacity="0.16" />
-              <stop offset="100%" stopColor="#16794B" stopOpacity="0.02" />
+              <stop offset="0%" stopColor="#007A3D" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#007A3D" stopOpacity="0.02" />
             </linearGradient>
             <linearGradient id="leg2-fill-neg" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#A83226" stopOpacity="0.14" />
-              <stop offset="100%" stopColor="#A83226" stopOpacity="0.02" />
+              <stop offset="0%" stopColor="#C81E1E" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#C81E1E" stopOpacity="0.02" />
             </linearGradient>
             <clipPath id="btc-price-clip">
               <rect x={PAD.left} y={PAD.top} width={innerW} height={pricePlotH + 4} />
@@ -568,7 +568,7 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                   y1={y}
                   x2={chartWidth - PAD.right}
                   y2={y}
-                  stroke="#E5E9E4"
+                  stroke="#E0E0E0"
                   strokeWidth="1"
                 />
                 <text
@@ -598,14 +598,15 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
             );
           })}
 
-          {/* Subtle divider between price plot and volume histogram */}
+          {/* Crisp divider between price plot and volume histogram */}
           <line
             x1={PAD.left}
             y1={PAD.top + pricePlotH + 4}
             x2={chartWidth - PAD.right}
             y2={PAD.top + pricePlotH + 4}
-            stroke="#ECEFEC"
+            stroke="#000000"
             strokeWidth="1"
+            opacity="0.22"
           />
 
           {/* Selected zone shading */}
@@ -616,7 +617,7 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                 y={PAD.top}
                 width={Math.max(1, (pivotX ?? endX) - startX)}
                 height={innerH}
-                fill={leg1Positive ? 'rgba(22, 121, 75, 0.055)' : 'rgba(168, 50, 38, 0.05)'}
+                fill={leg1Positive ? 'rgba(0, 122, 61, 0.055)' : 'rgba(200, 30, 30, 0.05)'}
               />
               {pivotX !== null && (
                 <rect
@@ -624,7 +625,7 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                   y={PAD.top}
                   width={Math.max(1, endX - pivotX)}
                   height={innerH}
-                  fill={leg2Positive ? 'rgba(22, 121, 75, 0.06)' : 'rgba(168, 50, 38, 0.05)'}
+                  fill={leg2Positive ? 'rgba(0, 122, 61, 0.06)' : 'rgba(200, 30, 30, 0.05)'}
                 />
               )}
 
@@ -635,10 +636,10 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                   y1={yOf(regime.startPrice)}
                   x2={endX}
                   y2={yOf(regime.startPrice)}
-                  stroke="#5E6B63"
+                  stroke="#000000"
                   strokeWidth="1"
                   strokeDasharray="4 4"
-                  opacity="0.55"
+                  opacity="0.45"
                 />
               )}
 
@@ -648,9 +649,9 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                 y={PAD.top - 5}
                 width={Math.max(2, endX - startX)}
                 height={5}
-                rx={2}
-                fill="#1E2923"
-                opacity="0.22"
+                rx={0}
+                fill="#000000"
+                opacity="0.85"
                 style={{ cursor: 'grab' }}
               />
             </>
@@ -671,8 +672,8 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                   y={PAD.top + innerH - h}
                   width={barW}
                   height={h}
-                  fill={up ? '#16794B' : '#A83226'}
-                  opacity={inSel ? 0.24 : 0.08}
+                  fill={up ? '#007A3D' : '#C81E1E'}
+                  opacity={inSel ? 0.28 : 0.08}
                 />
               );
             })}
@@ -685,9 +686,9 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                 <path
                   d={fullPath}
                   fill="none"
-                  stroke="#9BA69F"
+                  stroke="#999999"
                   strokeWidth="1.3"
-                  opacity="0.5"
+                  opacity="0.55"
                 />
                 {leg1Area && (
                   <path
@@ -700,8 +701,8 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                     d={leg1Line}
                     fill="none"
                     stroke={leg1Color}
-                    strokeWidth="2.1"
-                    strokeLinejoin="round"
+                    strokeWidth="2.2"
+                    strokeLinejoin="miter"
                   />
                 )}
                 {leg2Area && (
@@ -715,8 +716,8 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                     d={leg2Line}
                     fill="none"
                     stroke={leg2Color}
-                    strokeWidth="2.1"
-                    strokeLinejoin="round"
+                    strokeWidth="2.2"
+                    strokeLinejoin="miter"
                   />
                 )}
               </>
@@ -726,19 +727,19 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                   const x = xOf(idx);
                   const inSel = idx >= startIdx && idx <= endIdx;
                   const up = c.close >= c.open;
-                  const col = up ? '#16794B' : '#A83226';
+                  const col = up ? '#007A3D' : '#C81E1E';
                   const bodyTop = yOf(Math.max(c.open, c.close));
                   const bodyBot = yOf(Math.min(c.open, c.close));
                   const barW = Math.max(1.5, Math.min(9, (innerW / Math.max(1, n)) * 0.72));
                   return (
-                    <g key={c.time} opacity={inSel ? 1 : 0.26}>
+                    <g key={c.time} opacity={inSel ? 1 : 0.24}>
                       <line
                         x1={x}
                         y1={yOf(c.high)}
                         x2={x}
                         y2={yOf(c.low)}
                         stroke={col}
-                        strokeWidth="1.15"
+                        strokeWidth="1.2"
                       />
                       <rect
                         x={x - barW / 2}
@@ -776,26 +777,27 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                 y1={PAD.top}
                 x2={xOf(hoverIdx)}
                 y2={PAD.top + innerH}
-                stroke="#5F6D64"
+                stroke="#000000"
                 strokeWidth="1"
                 strokeDasharray="3 3"
-                opacity="0.65"
+                opacity="0.6"
               />
               <line
                 x1={PAD.left}
                 y1={yOf(candles[hoverIdx].close)}
                 x2={chartWidth - PAD.right}
                 y2={yOf(candles[hoverIdx].close)}
-                stroke="#5F6D64"
+                stroke="#000000"
                 strokeWidth="1"
                 strokeDasharray="3 3"
-                opacity="0.45"
+                opacity="0.4"
               />
-              <circle
-                cx={xOf(hoverIdx)}
-                cy={yOf(candles[hoverIdx].close)}
-                r="3.8"
-                fill="#111613"
+              <rect
+                x={xOf(hoverIdx) - 4}
+                y={yOf(candles[hoverIdx].close) - 4}
+                width="8"
+                height="8"
+                fill="#000000"
                 stroke="#FFFFFF"
                 strokeWidth="1.5"
               />
@@ -810,32 +812,33 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                 y1={PAD.top - 4}
                 x2={startX}
                 y2={PAD.top + innerH}
-                stroke="#1E2923"
-                strokeWidth="1.6"
+                stroke="#000000"
+                strokeWidth="2"
               />
               <rect
-                x={startX - 4}
+                x={startX - 4.5}
                 y={PAD.top + pricePlotH / 2 - 16}
-                width={8}
+                width={9}
                 height={32}
-                rx={3}
+                rx={0}
                 fill="#FFFFFF"
-                stroke="#1E2923"
-                strokeWidth="1.5"
+                stroke="#000000"
+                strokeWidth="2"
               />
               <line
                 x1={startX}
                 y1={PAD.top + pricePlotH / 2 - 7}
                 x2={startX}
                 y2={PAD.top + pricePlotH / 2 + 7}
-                stroke="#1E2923"
-                strokeWidth="1"
+                stroke="#000000"
+                strokeWidth="1.5"
               />
-              <circle
-                cx={startX}
-                cy={yOf(candles[startIdx].open)}
-                r="3.8"
-                fill="#1E2923"
+              <rect
+                x={startX - 4}
+                y={yOf(candles[startIdx].open) - 4}
+                width="8"
+                height="8"
+                fill="#000000"
                 stroke="#FFFFFF"
                 strokeWidth="1.4"
               />
@@ -859,23 +862,24 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                 y1={PAD.top - 4}
                 x2={pivotX}
                 y2={PAD.top + innerH}
-                stroke="#C85A17"
-                strokeWidth="1.5"
+                stroke="#D9480F"
+                strokeWidth="2"
                 strokeDasharray="4 3"
               />
               <polygon
-                points={`${pivotX},${PAD.top - 9} ${pivotX + 5.5},${PAD.top - 3} ${pivotX},${PAD.top + 3} ${pivotX - 5.5},${PAD.top - 3}`}
-                fill="#C85A17"
-                stroke="#FFFFFF"
+                points={`${pivotX},${PAD.top - 10} ${pivotX + 6},${PAD.top - 3} ${pivotX},${PAD.top + 4} ${pivotX - 6},${PAD.top - 3}`}
+                fill="#D9480F"
+                stroke="#000000"
                 strokeWidth="1.2"
               />
-              <circle
-                cx={pivotX}
-                cy={yOf(candles[pivotIdx].close)}
-                r="4.2"
-                fill="#C85A17"
-                stroke="#FFFFFF"
-                strokeWidth="1.5"
+              <rect
+                x={pivotX - 4.5}
+                y={yOf(candles[pivotIdx].close) - 4.5}
+                width="9"
+                height="9"
+                fill="#D9480F"
+                stroke="#000000"
+                strokeWidth="1.4"
               />
               {showPivotLabel && (
                 <text
@@ -903,32 +907,33 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
                 y1={PAD.top - 4}
                 x2={endX}
                 y2={PAD.top + innerH}
-                stroke="#1E2923"
-                strokeWidth="1.6"
+                stroke="#000000"
+                strokeWidth="2"
               />
               <rect
-                x={endX - 4}
+                x={endX - 4.5}
                 y={PAD.top + pricePlotH / 2 - 16}
-                width={8}
+                width={9}
                 height={32}
-                rx={3}
+                rx={0}
                 fill="#FFFFFF"
-                stroke="#1E2923"
-                strokeWidth="1.5"
+                stroke="#000000"
+                strokeWidth="2"
               />
               <line
                 x1={endX}
                 y1={PAD.top + pricePlotH / 2 - 7}
                 x2={endX}
                 y2={PAD.top + pricePlotH / 2 + 7}
-                stroke="#1E2923"
-                strokeWidth="1"
+                stroke="#000000"
+                strokeWidth="1.5"
               />
-              <circle
-                cx={endX}
-                cy={yOf(candles[endIdx].close)}
-                r="3.8"
-                fill="#1E2923"
+              <rect
+                x={endX - 4}
+                y={yOf(candles[endIdx].close) - 4}
+                width="8"
+                height="8"
+                fill="#000000"
                 stroke="#FFFFFF"
                 strokeWidth="1.4"
               />

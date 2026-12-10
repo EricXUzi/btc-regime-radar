@@ -8,6 +8,14 @@ import {
 } from './format';
 import type { BoardColumn, BoardSpec, BtcRegimeSummary, Candle } from './types';
 
+const INK_BLACK = '#000000';
+const INK_MUTED = '#4A4A4A';
+const INK_LIGHT = '#666666';
+const GRID_COLOR = '#E2E2E2';
+const POS_COLOR = '#007A3D';
+const NEG_COLOR = '#C81E1E';
+const PIVOT_COLOR = '#D9480F';
+
 function fmtCol(col: BoardColumn, raw: number | string | null): string {
   if (raw === null || raw === undefined) return '—';
   if (col.format === 'time') return String(raw);
@@ -19,34 +27,33 @@ function fmtCol(col: BoardColumn, raw: number | string | null): string {
 }
 
 function colColor(col: BoardColumn, raw: number | string | null): string {
-  if (col.format === 'time' || typeof raw !== 'number' || !Number.isFinite(raw)) return '#57625B';
-  if (col.colorMode === 'neutral') return '#111613';
-  if (col.colorMode === 'positive') return raw >= 0 ? '#16794B' : '#A83226';
-  if (col.colorMode === 'negative') return raw <= 0 ? '#A83226' : '#16794B';
-  if (raw > 0.00001) return '#16794B';
-  if (raw < -0.00001) return '#A83226';
-  return '#57625B';
+  if (col.format === 'time' || typeof raw !== 'number' || !Number.isFinite(raw)) return INK_MUTED;
+  if (col.colorMode === 'neutral') return INK_BLACK;
+  if (col.colorMode === 'positive') return raw >= 0 ? POS_COLOR : NEG_COLOR;
+  if (col.colorMode === 'negative') return raw <= 0 ? NEG_COLOR : POS_COLOR;
+  if (raw > 0.00001) return POS_COLOR;
+  if (raw < -0.00001) return NEG_COLOR;
+  return INK_MUTED;
 }
 
-function roundRect(
+function drawBrutalistBox(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
   h: number,
-  r: number
+  options: { fill?: string; shadow?: number; borderWidth?: number } = {}
 ) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
+  const { fill = '#FFFFFF', shadow = 5, borderWidth = 2 } = options;
+  if (shadow > 0) {
+    ctx.fillStyle = INK_BLACK;
+    ctx.fillRect(x + shadow, y + shadow, w, h);
+  }
+  ctx.fillStyle = fill;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = INK_BLACK;
+  ctx.lineWidth = borderWidth;
+  ctx.strokeRect(x, y, w, h);
 }
 
 export function exportRegimePosterPng(params: {
@@ -56,37 +63,48 @@ export function exportRegimePosterPng(params: {
   coinCount: number;
   intervalLabel: string;
   minVolMillions: number;
+  scopeLabel: string;
   highlightSummary: string;
 }) {
-  const { btcCandles, regime, boards, coinCount, intervalLabel, minVolMillions, highlightSummary } = params;
+  const {
+    btcCandles,
+    regime,
+    boards,
+    coinCount,
+    intervalLabel,
+    minVolMillions,
+    scopeLabel,
+    highlightSummary,
+  } = params;
 
-  const W = 1240;
-  const PAD_X = 36;
+  const W = 1280;
+  const PAD_X = 40;
   const INNER_W = W - PAD_X * 2;
-  const COL_GAP = 20;
+  const COL_GAP = 26;
+  const ROW_GAP = 26;
   const CARD_W = (INNER_W - COL_GAP) / 2;
 
   const maxRowsPerBoard = Math.min(10, Math.max(...boards.map((b) => b.rows.length), 1));
-  const ROW_H = 31;
-  const CARD_H = 104 + maxRowsPerBoard * ROW_H + 14;
+  const ROW_H = 32;
+  const CARD_H = 110 + maxRowsPerBoard * ROW_H + 14;
   const BOARD_PAIRS = Math.ceil(boards.length / 2);
 
   const hasSecondary = Boolean(regime.secondaryRebound);
-  const HEADER_H = 136;
-  const CALLOUT1_H = 54;
-  const CALLOUT2_H = hasSecondary ? 64 : 0;
-  const FOOTER_H = 82;
+  const HEADER_H = 148;
+  const CALLOUT1_H = 56;
+  const CALLOUT2_H = hasSecondary ? 66 : 0;
+  const FOOTER_H = 88;
 
   const H =
-    32 +
+    36 +
     HEADER_H +
-    14 +
-    CALLOUT1_H +
-    (hasSecondary ? 10 + CALLOUT2_H : 0) +
     20 +
-    BOARD_PAIRS * (CARD_H + 18) +
+    CALLOUT1_H +
+    (hasSecondary ? 14 + CALLOUT2_H : 0) +
+    28 +
+    BOARD_PAIRS * (CARD_H + ROW_GAP) +
     FOOTER_H +
-    20;
+    24;
 
   const dpr = 2;
   const canvas = document.createElement('canvas');
@@ -97,51 +115,82 @@ export function exportRegimePosterPng(params: {
 
   ctx.scale(dpr, dpr);
 
-  const SANS = '"PingFang SC", "IBM Plex Sans", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
-  const MONO = '"IBM Plex Mono", "SF Mono", Menlo, monospace';
+  const SANS = '"PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+  const MONO = '"JetBrains Mono", "SF Mono", Menlo, monospace';
 
-  // Background
-  ctx.fillStyle = '#F3F5F2';
+  // 1. Pure white background + #E0E0E0 40px technical grid overlay
+  ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, W, H);
 
-  let y = 32;
+  ctx.strokeStyle = GRID_COLOR;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let gx = 0; gx <= W; gx += 40) {
+    ctx.moveTo(gx + 0.5, 0);
+    ctx.lineTo(gx + 0.5, H);
+  }
+  for (let gy = 0; gy <= H; gy += 40) {
+    ctx.moveTo(0, gy + 0.5);
+    ctx.lineTo(W, gy + 0.5);
+  }
+  ctx.stroke();
+
+  // Outer industrial scaffold frame
+  ctx.strokeStyle = INK_BLACK;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(12, 12, W - 24, H - 24);
+
+  let y = 38;
 
   // --- HEADER LEFT ---
-  ctx.font = `600 13px ${MONO}`;
-  ctx.fillStyle = '#16794B';
-  ctx.fillText(`${formatDateHeader(regime.startTime, regime.endTime)}  /  本地时间`, PAD_X, y + 14);
-
-  ctx.font = `700 40px ${SANS}`;
-  ctx.fillStyle = '#111613';
-  ctx.fillText(regime.headline, PAD_X, y + 66);
-
-  ctx.font = `500 15px ${SANS}`;
-  ctx.fillStyle = '#57625B';
+  ctx.font = `700 12px ${MONO}`;
+  ctx.fillStyle = INK_BLACK;
   ctx.fillText(
-    `${coinCount + 1} 个活跃永续合约 · ${boards.length} 类各 ${maxRowsPerBoard} 个币 · ${intervalLabel}`,
+    `// BTC_REGIME_RADAR  |  ${formatDateHeader(regime.startTime, regime.endTime)}  |  ${scopeLabel}`,
     PAD_X,
-    y + 100
+    y + 14
+  );
+
+  ctx.font = `800 40px ${SANS}`;
+  ctx.fillStyle = INK_BLACK;
+  ctx.fillText(regime.headline, PAD_X, y + 68);
+
+  // Scope inverted pill + meta
+  const badgeText = scopeLabel.toUpperCase();
+  ctx.font = `800 12px ${MONO}`;
+  const badgeW = ctx.measureText(badgeText).width + 18;
+  ctx.fillStyle = INK_BLACK;
+  ctx.fillRect(PAD_X, y + 86, badgeW, 24);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(badgeText, PAD_X + 9, y + 102);
+
+  ctx.font = `600 14px ${SANS}`;
+  ctx.fillStyle = INK_MUTED;
+  ctx.fillText(
+    `${coinCount + 1} 个永续标的 · ${boards.length} 类各 ${maxRowsPerBoard} 币 · ${intervalLabel}`,
+    PAD_X + badgeW + 12,
+    y + 103
   );
 
   // --- HEADER RIGHT MINI BTC CHART ---
-  const miniW = 540;
-  const miniH = 118;
+  const miniW = 530;
+  const miniH = 122;
   const miniX = W - PAD_X - miniW;
-  const miniY = y + 4;
+  const miniY = y + 2;
 
-  roundRect(ctx, miniX, miniY, miniW, miniH, 8);
-  ctx.fillStyle = '#FAFBFA';
-  ctx.fill();
-  ctx.strokeStyle = '#DDE2DC';
-  ctx.lineWidth = 1;
-  ctx.stroke();
+  drawBrutalistBox(ctx, miniX, miniY, miniW, miniH, { fill: '#FFFFFF', shadow: 5, borderWidth: 2 });
 
-  ctx.font = `700 13px ${SANS}`;
-  ctx.fillStyle = '#111613';
-  ctx.fillText('BTC 永续价格', miniX + 16, miniY + 22);
-  ctx.font = `500 11px ${MONO}`;
-  ctx.fillStyle = '#79857D';
-  ctx.fillText(`USDT · ${intervalLabel}`, miniX + 106, miniY + 22);
+  ctx.fillStyle = INK_BLACK;
+  ctx.fillRect(miniX, miniY, 130, 22);
+  ctx.font = `800 11px ${MONO}`;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText('BTCUSDT // PERP', miniX + 10, miniY + 15);
+
+  ctx.font = `600 11px ${MONO}`;
+  ctx.fillStyle = INK_MUTED;
+  ctx.textAlign = 'right';
+  ctx.fillText(intervalLabel, miniX + miniW - 12, miniY + 15);
+  ctx.textAlign = 'left';
 
   const slice = btcCandles.slice(regime.startIdx, regime.endIdx + 1);
   if (slice.length >= 2) {
@@ -162,7 +211,15 @@ export function exportRegimePosterPng(params: {
     const sx = (i: number) => cPadL + (i / (slice.length - 1)) * cw;
     const sy = (v: number) => cPadT + (1 - (v - lo) / sp) * ch;
 
-    // Fill area
+    // Horizontal mid-grid
+    ctx.strokeStyle = '#E5E5E5';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cPadL, cPadT + ch / 2);
+    ctx.lineTo(cPadR, cPadT + ch / 2);
+    ctx.stroke();
+
+    // Flat translucent area fill
     ctx.beginPath();
     slice.forEach((c, i) => {
       if (i === 0) ctx.moveTo(sx(i), sy(c.close));
@@ -171,10 +228,7 @@ export function exportRegimePosterPng(params: {
     ctx.lineTo(cPadR, cPadB);
     ctx.lineTo(cPadL, cPadB);
     ctx.closePath();
-    const grad = ctx.createLinearGradient(0, cPadT, 0, cPadB);
-    grad.addColorStop(0, 'rgba(22, 121, 75, 0.16)');
-    grad.addColorStop(1, 'rgba(22, 121, 75, 0.01)');
-    ctx.fillStyle = grad;
+    ctx.fillStyle = regime.fullReturn >= 0 ? 'rgba(0, 122, 61, 0.1)' : 'rgba(200, 30, 30, 0.09)';
     ctx.fill();
 
     // Stroke line
@@ -183,63 +237,75 @@ export function exportRegimePosterPng(params: {
       if (i === 0) ctx.moveTo(sx(i), sy(c.close));
       else ctx.lineTo(sx(i), sy(c.close));
     });
-    ctx.strokeStyle = '#16794B';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = INK_BLACK;
+    ctx.lineWidth = 2;
     ctx.stroke();
 
     // Key points
-    const pts: { i: number; price: number; time: number; align: CanvasTextAlign }[] = [
-      { i: 0, price: slice[0].open, time: slice[0].time, align: 'left' },
+    const pts: { i: number; price: number; time: number; align: CanvasTextAlign; color: string }[] = [
+      { i: 0, price: slice[0].open, time: slice[0].time, align: 'left', color: INK_BLACK },
     ];
     if (regime.pivotIdx !== null) {
       const rel = Math.max(1, Math.min(slice.length - 2, regime.pivotIdx - regime.startIdx));
-      pts.push({ i: rel, price: slice[rel].close, time: slice[rel].closeTime, align: 'center' });
+      pts.push({
+        i: rel,
+        price: slice[rel].close,
+        time: slice[rel].closeTime,
+        align: 'center',
+        color: PIVOT_COLOR,
+      });
     }
     pts.push({
       i: slice.length - 1,
       price: slice[slice.length - 1].close,
       time: slice[slice.length - 1].closeTime,
       align: 'right',
+      color: regime.fullReturn >= 0 ? POS_COLOR : NEG_COLOR,
     });
 
     for (const pt of pts) {
       const px = sx(pt.i);
       const py = sy(pt.price);
-      ctx.beginPath();
-      ctx.arc(px, py, 3, 0, Math.PI * 2);
-      ctx.fillStyle = '#16794B';
-      ctx.fill();
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(px - 3.5, py - 3.5, 7, 7);
 
-      ctx.font = `600 11px ${MONO}`;
-      ctx.fillStyle = '#111613';
+      ctx.font = `700 11px ${MONO}`;
+      ctx.fillStyle = pt.color;
       ctx.textAlign = pt.align;
-      ctx.fillText(formatBtcPrice(pt.price), px, Math.max(miniY + 34, py - 6));
+      ctx.fillText(formatBtcPrice(pt.price), px, Math.max(miniY + 35, py - 7));
 
-      ctx.font = `500 10px ${SANS}`;
-      ctx.fillStyle = '#738077';
-      ctx.fillText(formatShortDateTime(pt.time), px, miniY + miniH - 7);
+      ctx.font = `500 10px ${MONO}`;
+      ctx.fillStyle = INK_LIGHT;
+      ctx.fillText(formatShortDateTime(pt.time), px, miniY + miniH - 6);
     }
     ctx.textAlign = 'left';
   }
 
+  // Thick structural divider below header
+  ctx.fillStyle = INK_BLACK;
+  ctx.fillRect(PAD_X, y + HEADER_H - 6, INNER_W, 6);
+
   y += HEADER_H + 14;
 
   // --- CALLOUT BAR 1 ---
-  roundRect(ctx, PAD_X, y, INNER_W, CALLOUT1_H, 6);
-  ctx.fillStyle = '#EDF3EE';
-  ctx.fill();
-  ctx.fillStyle = '#16794B';
-  ctx.fillRect(PAD_X, y, 4, CALLOUT1_H);
+  const isDownSingle = regime.fullReturn < 0 && !regime.pivotTime;
+  drawBrutalistBox(ctx, PAD_X, y, INNER_W, CALLOUT1_H, {
+    fill: isDownSingle ? '#FDECEC' : '#E8F7EF',
+    shadow: 4,
+    borderWidth: 2,
+  });
+  ctx.fillStyle = isDownSingle ? NEG_COLOR : POS_COLOR;
+  ctx.fillRect(PAD_X, y, 8, CALLOUT1_H);
 
-  ctx.font = `600 16px ${SANS}`;
-  ctx.fillStyle = '#111613';
-  ctx.fillText(regime.subline, PAD_X + 18, y + 33);
+  ctx.font = `700 15.5px ${SANS}`;
+  ctx.fillStyle = INK_BLACK;
+  ctx.fillText(regime.subline, PAD_X + 20, y + 34);
 
   if (highlightSummary) {
-    ctx.font = `600 14px ${SANS}`;
-    ctx.fillStyle = '#16794B';
+    ctx.font = `700 13.5px ${MONO}`;
+    ctx.fillStyle = POS_COLOR;
     ctx.textAlign = 'right';
-    ctx.fillText(highlightSummary, W - PAD_X - 18, y + 33);
+    ctx.fillText(highlightSummary, W - PAD_X - 18, y + 34);
     ctx.textAlign = 'left';
   }
 
@@ -247,87 +313,89 @@ export function exportRegimePosterPng(params: {
 
   // --- CALLOUT BAR 2 (Secondary rebound if present) ---
   if (regime.secondaryRebound) {
-    y += 10;
+    y += 14;
     const sec = regime.secondaryRebound;
-    roundRect(ctx, PAD_X, y, INNER_W, CALLOUT2_H, 6);
-    ctx.fillStyle = '#F7F9F7';
-    ctx.fill();
-    ctx.strokeStyle = '#DCE3DD';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = '#16794B';
-    ctx.fillRect(PAD_X, y, 4, CALLOUT2_H);
+    drawBrutalistBox(ctx, PAD_X, y, INNER_W, CALLOUT2_H, {
+      fill: '#FFFFFF',
+      shadow: 4,
+      borderWidth: 2,
+    });
+    ctx.fillStyle = INK_BLACK;
+    ctx.fillRect(PAD_X, y, 8, CALLOUT2_H);
 
-    ctx.font = `600 13.5px ${SANS}`;
-    ctx.fillStyle = '#2A352E';
+    ctx.font = `700 13.5px ${SANS}`;
+    ctx.fillStyle = INK_BLACK;
     ctx.fillText(
-      `只看二次回落后的反弹  ${formatShortDateTime(sec.startTime)} ~ ${formatShortDateTime(
-        sec.endTime
-      )}   |   BTC ${formatPct(sec.btcReturn)}`,
-      PAD_X + 18,
-      y + 25
+      `二次回落后反弹  ${formatShortDateTime(sec.startTime)} ~ ${formatShortDateTime(sec.endTime)}  |  BTC ${formatPct(sec.btcReturn)}`,
+      PAD_X + 20,
+      y + 26
     );
 
     const top5Str =
-      '前五  ' +
+      'TOP 5 // ' +
       sec.top5.map((x) => `${x.displayName} ${formatPct(x.ret)}`).join('  ·  ');
-    ctx.font = `600 13px ${MONO}`;
-    ctx.fillStyle = '#16794B';
-    ctx.fillText(top5Str, PAD_X + 18, y + 48);
+    ctx.font = `700 12.5px ${MONO}`;
+    ctx.fillStyle = POS_COLOR;
+    ctx.fillText(top5Str, PAD_X + 20, y + 50);
 
     y += CALLOUT2_H;
   }
 
-  y += 20;
+  y += 28;
 
   // --- 2x4 BOARDS GRID ---
   boards.forEach((board, idx) => {
     const colIdx = idx % 2;
     const rowIdx = Math.floor(idx / 2);
     const bx = PAD_X + colIdx * (CARD_W + COL_GAP);
-    const by = y + rowIdx * (CARD_H + 18);
+    const by = y + rowIdx * (CARD_H + ROW_GAP);
 
-    roundRect(ctx, bx, by, CARD_W, CARD_H, 8);
+    drawBrutalistBox(ctx, bx, by, CARD_W, CARD_H, { fill: '#FFFFFF', shadow: 6, borderWidth: 2 });
+
+    // Brutalist top-edge module tag BRD_01..08
+    const tagTxt = `BRD_${String(idx + 1).padStart(2, '0')}`;
+    ctx.fillStyle = INK_BLACK;
+    ctx.fillRect(bx + 14, by - 11, 58, 19);
+    ctx.font = `800 10.5px ${MONO}`;
     ctx.fillStyle = '#FFFFFF';
-    ctx.fill();
-    ctx.strokeStyle = '#DDE2DC';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    ctx.fillText(tagTxt, bx + 20, by + 2);
 
     // Accent bar + Title
     const accentHex =
-      board.accent === 'negative' ? '#A83226' : board.accent === 'neutral' ? '#4E5D54' : '#16794B';
+      board.accent === 'negative' ? NEG_COLOR : board.accent === 'neutral' ? INK_BLACK : POS_COLOR;
     ctx.fillStyle = accentHex;
-    ctx.fillRect(bx + 18, by + 20, 3.5, 20);
+    ctx.fillRect(bx + 18, by + 22, 5, 20);
 
-    ctx.font = `700 19px ${SANS}`;
-    ctx.fillStyle = '#111613';
-    ctx.fillText(board.title, bx + 30, by + 37);
+    ctx.font = `800 19px ${SANS}`;
+    ctx.fillStyle = INK_BLACK;
+    ctx.fillText(board.title, bx + 32, by + 39);
 
-    // Time range pill
-    ctx.font = `500 11.5px ${MONO}`;
-    const pillW = ctx.measureText(board.timeRangeLabel).width + 18;
-    roundRect(ctx, bx + CARD_W - 18 - pillW, by + 18, pillW, 24, 4);
-    ctx.fillStyle = '#F2F5F2';
-    ctx.fill();
-    ctx.fillStyle = '#57625B';
+    // Time range badge
+    ctx.font = `700 11px ${MONO}`;
+    const pillW = ctx.measureText(board.timeRangeLabel).width + 16;
+    ctx.fillStyle = '#F2F2F2';
+    ctx.fillRect(bx + CARD_W - 18 - pillW, by + 19, pillW, 23);
+    ctx.strokeStyle = INK_BLACK;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx + CARD_W - 18 - pillW, by + 19, pillW, 23);
+    ctx.fillStyle = INK_BLACK;
     ctx.textAlign = 'center';
-    ctx.fillText(board.timeRangeLabel, bx + CARD_W - 18 - pillW / 2, by + 34);
+    ctx.fillText(board.timeRangeLabel, bx + CARD_W - 18 - pillW / 2, by + 34.5);
     ctx.textAlign = 'left';
 
     // Subtitle
-    ctx.font = `400 12.5px ${SANS}`;
-    ctx.fillStyle = '#68746C';
-    ctx.fillText(board.subtitle, bx + 18, by + 62);
+    ctx.font = `500 12px ${SANS}`;
+    ctx.fillStyle = INK_MUTED;
+    ctx.fillText(board.subtitle, bx + 18, by + 64);
 
     // Table header
-    const thY = by + 88;
-    ctx.font = `600 11.5px ${SANS}`;
-    ctx.fillStyle = '#7A867E';
-    ctx.fillText('位次', bx + 18, thY);
-    ctx.fillText('标的', bx + 56, thY);
+    const thY = by + 90;
+    ctx.font = `700 11px ${MONO}`;
+    ctx.fillStyle = INK_LIGHT;
+    ctx.fillText('RK', bx + 18, thY);
+    ctx.fillText('标的 / MCAP', bx + 52, thY);
 
-    const colXs = [bx + 260, bx + 356, bx + 452];
+    const colXs = [bx + 272, bx + 368, bx + 462];
     board.columns.forEach((c, ci) => {
       ctx.textAlign = 'right';
       ctx.fillText(c.label + (c.footnote ? `^${c.footnote}` : ''), colXs[ci], thY);
@@ -336,8 +404,8 @@ export function exportRegimePosterPng(params: {
     ctx.fillText('同期走势', bx + CARD_W - 18, thY);
     ctx.textAlign = 'left';
 
-    ctx.strokeStyle = '#E6EAE5';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = INK_BLACK;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(bx + 18, thY + 8);
     ctx.lineTo(bx + CARD_W - 18, thY + 8);
@@ -347,17 +415,33 @@ export function exportRegimePosterPng(params: {
     board.rows.slice(0, maxRowsPerBoard).forEach((row, rIdx) => {
       const ry = thY + 30 + rIdx * ROW_H;
 
-      ctx.font = `500 12px ${MONO}`;
-      ctx.fillStyle = '#8B968F';
+      if (rIdx > 0) {
+        ctx.strokeStyle = '#EAEAEA';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(bx + 18, ry - 21);
+        ctx.lineTo(bx + CARD_W - 18, ry - 21);
+        ctx.stroke();
+      }
+
+      ctx.font = `700 11.5px ${MONO}`;
+      ctx.fillStyle = INK_LIGHT;
       ctx.fillText(String(row.rank).padStart(2, '0'), bx + 18, ry);
 
-      ctx.font = `700 13.5px ${SANS}`;
-      ctx.fillStyle = '#111613';
-      ctx.fillText(row.displayName, bx + 56, ry);
+      ctx.font = `800 13px ${MONO}`;
+      ctx.fillStyle = INK_BLACK;
+      ctx.fillText(row.displayName, bx + 52, ry);
+
+      if (row.marketCapRank !== null) {
+        const nameW = ctx.measureText(row.displayName).width;
+        ctx.font = `600 10px ${MONO}`;
+        ctx.fillStyle = INK_LIGHT;
+        ctx.fillText(`#${row.marketCapRank}`, bx + 52 + nameW + 6, ry - 0.5);
+      }
 
       board.columns.forEach((col, ci) => {
         const raw = row.values[col.key];
-        ctx.font = ci === 0 ? `700 13.5px ${MONO}` : `500 13px ${MONO}`;
+        ctx.font = ci === 0 ? `800 13px ${MONO}` : `600 12.5px ${MONO}`;
         ctx.fillStyle = colColor(col, raw);
         ctx.textAlign = 'right';
         ctx.fillText(fmtCol(col, raw), colXs[ci], ry);
@@ -387,38 +471,34 @@ export function exportRegimePosterPng(params: {
         });
         ctx.strokeStyle =
           row.sparkTone === 'negative'
-            ? '#A83226'
+            ? NEG_COLOR
             : row.sparkTone === 'neutral'
-            ? '#4E5D54'
-            : '#16794B';
-        ctx.lineWidth = 1.4;
+            ? INK_BLACK
+            : POS_COLOR;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
       }
     });
   });
 
   // --- FOOTER ---
-  const footY = y + BOARD_PAIRS * (CARD_H + 18) + 8;
-  ctx.strokeStyle = '#D8DFD8';
-  ctx.beginPath();
-  ctx.moveTo(PAD_X, footY);
-  ctx.lineTo(W - PAD_X, footY);
-  ctx.stroke();
+  const footY = y + BOARD_PAIRS * (CARD_H + ROW_GAP) + 6;
+  ctx.fillStyle = INK_BLACK;
+  ctx.fillRect(PAD_X, footY, INNER_W, 3);
 
-  ctx.font = `500 11.5px ${SANS}`;
-  ctx.fillStyle = '#6D7971';
+  ctx.font = `600 11.5px ${SANS}`;
+  ctx.fillStyle = INK_MUTED;
   ctx.fillText(
     '口径  以 BTC 拐点收盘价切段；各行小图纵轴独立缩放。¹ 相对 BTC 涨跌幅差（百分点）；² 较起点开盘的最低成交价变动；³ 净对数变动占逐段绝对对数变动之和。',
     PAD_X,
-    footY + 24
+    footY + 26
   );
   ctx.fillText(
-    `数据来源：币安 USDT 永续公开行情 · 24h 成交额 ≥ $${minVolMillions}M · BTC 作基准，${coinCount} 个山寨币参与排名 · 同一币可跨榜。`,
+    `数据来源：币安 USDT 永续公开行情 · 范围：${scopeLabel} · 24h 成交额 ≥ $${minVolMillions}M · BTC 作基准，${coinCount} 个山寨币参与排名 · 同一币可跨榜。`,
     PAD_X,
-    footY + 46
+    footY + 48
   );
 
-  // Trigger download
   const link = document.createElement('a');
   const stamp = formatDateHeader(regime.startTime, regime.endTime).replace(/\./g, '-');
   link.download = `btc-regime-${stamp}.png`;

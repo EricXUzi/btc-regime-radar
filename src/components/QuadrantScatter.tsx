@@ -222,7 +222,7 @@ export const QuadrantScatter: React.FC<QuadrantScatterProps> = ({
       const r = 3.8 + volNorm * 3.4;
       const strong = x >= btcX && y >= btcY;
       const weak = x < btcX && y < btcY;
-      const fill = strong ? '#16794B' : weak ? '#A83226' : '#4E6357';
+      const fill = strong ? '#007A3D' : weak ? '#C81E1E' : '#111111';
       const distScore =
         Math.abs((x - btcX) / Math.max(0.02, sxScale)) +
         Math.abs((y - btcY) / Math.max(0.02, syScale)) +
@@ -501,7 +501,7 @@ export const QuadrantScatter: React.FC<QuadrantScatterProps> = ({
     : null;
 
   return (
-    <section className="scatter-card">
+    <section className="scatter-card" data-mod="QUAD_SCATTER">
       <div className="scatter-header">
         <div>
           <h3 className="board-title">
@@ -610,20 +610,31 @@ export const QuadrantScatter: React.FC<QuadrantScatterProps> = ({
             y={PAD.top}
             width={Math.max(0, W - PAD.right - btcPx)}
             height={Math.max(0, btcPy - PAD.top)}
-            fill="rgba(22, 121, 75, 0.055)"
+            fill="rgba(0, 122, 61, 0.055)"
           />
           <rect
             x={PAD.left}
             y={btcPy}
             width={Math.max(0, btcPx - PAD.left)}
             height={Math.max(0, H - PAD.bottom - btcPy)}
-            fill="rgba(168, 50, 38, 0.045)"
+            fill="rgba(200, 30, 30, 0.045)"
+          />
+
+          {/* Plot structural frame */}
+          <rect
+            x={PAD.left}
+            y={PAD.top}
+            width={innerW}
+            height={innerH}
+            fill="none"
+            stroke="#000000"
+            strokeWidth="1.5"
           />
 
           {/* Grid lines */}
           {xTicks.map((t, i) => (
             <g key={`x-${i}`}>
-              <line x1={px(t)} y1={PAD.top} x2={px(t)} y2={H - PAD.bottom} stroke="#E7EBE6" />
+              <line x1={px(t)} y1={PAD.top} x2={px(t)} y2={H - PAD.bottom} stroke="#E0E0E0" />
               <text x={px(t)} y={H - PAD.bottom + 18} textAnchor="middle" className="axis-label">
                 {formatPct(t, true, 0)}
               </text>
@@ -631,7 +642,7 @@ export const QuadrantScatter: React.FC<QuadrantScatterProps> = ({
           ))}
           {yTicks.map((t, i) => (
             <g key={`y-${i}`}>
-              <line x1={PAD.left} y1={py(t)} x2={W - PAD.right} y2={py(t)} stroke="#E7EBE6" />
+              <line x1={PAD.left} y1={py(t)} x2={W - PAD.right} y2={py(t)} stroke="#E0E0E0" />
               <text x={PAD.left - 8} y={py(t) + 3.5} textAnchor="end" className="axis-label">
                 {formatPct(t, true, 0)}
               </text>
@@ -640,20 +651,20 @@ export const QuadrantScatter: React.FC<QuadrantScatterProps> = ({
 
           {/* Zero lines */}
           {activeDomain.xMin < 0 && activeDomain.xMax > 0 && (
-            <line x1={px(0)} y1={PAD.top} x2={px(0)} y2={H - PAD.bottom} stroke="#C7D0C9" strokeWidth="1" />
+            <line x1={px(0)} y1={PAD.top} x2={px(0)} y2={H - PAD.bottom} stroke="#999999" strokeWidth="1" />
           )}
           {activeDomain.yMin < 0 && activeDomain.yMax > 0 && (
-            <line x1={PAD.left} y1={py(0)} x2={W - PAD.right} y2={py(0)} stroke="#C7D0C9" strokeWidth="1" />
+            <line x1={PAD.left} y1={py(0)} x2={W - PAD.right} y2={py(0)} stroke="#999999" strokeWidth="1" />
           )}
 
-          {/* BTC reference crosshair + non-overlapping edge pills */}
+          {/* BTC reference crosshair + sharp edge pills */}
           <line
             x1={btcPx}
             y1={PAD.top}
             x2={btcPx}
             y2={H - PAD.bottom}
-            stroke="#C85A17"
-            strokeWidth="1.2"
+            stroke="#D9480F"
+            strokeWidth="1.5"
             strokeDasharray="4 3"
           />
           <line
@@ -661,17 +672,17 @@ export const QuadrantScatter: React.FC<QuadrantScatterProps> = ({
             y1={btcPy}
             x2={W - PAD.right}
             y2={btcPy}
-            stroke="#C85A17"
-            strokeWidth="1.2"
+            stroke="#D9480F"
+            strokeWidth="1.5"
             strokeDasharray="4 3"
           />
           <g pointerEvents="none">
-            <rect x={btcPx - 46} y={PAD.top - 22} width={92} height={18} rx={4} fill="#FFF4EC" stroke="#EAB896" />
+            <rect x={btcPx - 46} y={PAD.top - 22} width={92} height={18} rx={0} fill="#000000" stroke="#000000" />
             <text x={btcPx} y={PAD.top - 9.5} textAnchor="middle" className="scatter-btc-pill">
               BTC {formatPct(btcX, true, 1)}
             </text>
-            <rect x={W - PAD.right + 4} y={btcPy - 9} width={48} height={18} rx={4} fill="#FFF4EC" stroke="#EAB896" />
-            <text x={W - PAD.right + 28} y={btcPy + 3.5} textAnchor="middle" className="scatter-btc-pill">
+            <rect x={W - PAD.right + 4} y={btcPy - 9} width={50} height={18} rx={0} fill="#000000" stroke="#000000" />
+            <text x={W - PAD.right + 29} y={btcPy + 3.5} textAnchor="middle" className="scatter-btc-pill">
               {formatPct(btcY, true, 1)}
             </text>
           </g>
@@ -793,10 +804,10 @@ export const QuadrantScatter: React.FC<QuadrantScatterProps> = ({
           {/* BTC Benchmark diamond */}
           <g pointerEvents="none">
             <polygon
-              points={`${btcPx},${btcPy - 7} ${btcPx + 7},${btcPy} ${btcPx},${btcPy + 7} ${btcPx - 7},${btcPy}`}
-              fill="#C85A17"
-              stroke="#FFFFFF"
-              strokeWidth="1.8"
+              points={`${btcPx},${btcPy - 7.5} ${btcPx + 7.5},${btcPy} ${btcPx},${btcPy + 7.5} ${btcPx - 7.5},${btcPy}`}
+              fill="#D9480F"
+              stroke="#000000"
+              strokeWidth="1.6"
             />
           </g>
 
@@ -807,42 +818,43 @@ export const QuadrantScatter: React.FC<QuadrantScatterProps> = ({
               y={Math.min(brushBox.y0, brushBox.y1)}
               width={Math.abs(brushBox.x1 - brushBox.x0)}
               height={Math.abs(brushBox.y1 - brushBox.y0)}
-              fill="rgba(22, 121, 75, 0.1)"
-              stroke="#16794B"
-              strokeWidth="1.2"
+              fill="rgba(0, 0, 0, 0.08)"
+              stroke="#000000"
+              strokeWidth="1.5"
               strokeDasharray="4 2"
               pointerEvents="none"
             />
           )}
 
-          {/* Crisp Floating Tooltip Card for hovered coin */}
+          {/* Crisp Brutalist Floating Tooltip Card for hovered coin */}
           {hoveredDot && tooltipPos && (
             <g transform={`translate(${tooltipPos.x}, ${tooltipPos.y})`} pointerEvents="none">
+              <rect x={4} y={4} width={212} height={88} fill="#000000" />
               <rect
                 x={0}
                 y={0}
-                width={200}
-                height={86}
-                rx={6}
+                width={212}
+                height={88}
+                rx={0}
                 fill="#FFFFFF"
-                stroke="#C5CEC7"
-                strokeWidth="1.2"
-                filter="drop-shadow(0 4px 10px rgba(17,22,19,0.12))"
+                stroke="#000000"
+                strokeWidth="2"
               />
-              <text x={12} y={20} className="tooltip-title">
+              <text x={10} y={20} className="tooltip-title">
                 {hoveredDot.coin.displayName}
+                {hoveredDot.coin.marketCapRank !== null ? ` #${hoveredDot.coin.marketCapRank}` : ''}
               </text>
-              <text x={188} y={20} textAnchor="end" className="tooltip-sub">
+              <text x={202} y={20} textAnchor="end" className="tooltip-sub">
                 {hoveredDot.coin.sectors[0]} · {formatVolume(hoveredDot.coin.quoteVolume24h)}
               </text>
-              <line x1={12} y1={28} x2={188} y2={28} stroke="#ECEFEC" />
-              <text x={12} y={45} className="tooltip-kv">
+              <line x1={10} y1={28} x2={202} y2={28} stroke="#000000" strokeWidth="1" />
+              <text x={10} y={45} className="tooltip-kv">
                 {hasSplit ? '首段涨跌' : '最大回撤'}: {formatPct(hoveredDot.x)}
               </text>
-              <text x={12} y={61} className="tooltip-kv">
+              <text x={10} y={62} className="tooltip-kv">
                 {hasSplit ? '反弹/次段' : '全段涨跌'}: {formatPct(hoveredDot.y)}
               </text>
-              <text x={12} y={77} className="tooltip-kv">
+              <text x={10} y={78} className="tooltip-kv">
                 全段 {formatPct(hoveredDot.coin.fullReturn)} · 超BTC {formatPP(hoveredDot.coin.alphaFull)}pp
               </text>
             </g>

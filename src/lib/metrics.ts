@@ -480,6 +480,7 @@ export function analyzeCoins(
     analyses.push({
       symbol: meta.symbol,
       displayName: meta.displayName,
+      marketCapRank: meta.marketCapRank,
       sectors: meta.sectors,
       quoteVolume24h: meta.quoteVolume24h,
       lastPrice: meta.lastPrice,
@@ -560,6 +561,7 @@ function makeRows(
     rank: idx + 1,
     symbol: c.symbol,
     displayName: c.displayName,
+    marketCapRank: c.marketCapRank,
     sectors: c.sectors,
     values: extractor(c),
     spark: segment === 'leg1' ? c.sparkLeg1 : segment === 'leg2' ? c.sparkLeg2 : c.sparkFull,
@@ -1148,12 +1150,15 @@ export function buildBoards(
 export function generateSummaryText(
   regime: BtcRegimeSummary,
   boards: BoardSpec[],
-  coinCount: number
+  coinCount: number,
+  scopeLabel?: string
 ): string {
   const lines: string[] = [];
   lines.push(`【${regime.headline}】${formatRangeLabel(regime.startTime, regime.endTime)}`);
   lines.push(regime.subline);
-  lines.push(`样本：币安 USDT 活跃永续合约（BTC + ${coinCount} 个山寨币）`);
+  lines.push(
+    `样本：币安 USDT 永续合约${scopeLabel ? ` · ${scopeLabel}` : ''}（BTC + ${coinCount} 个山寨币）`
+  );
   lines.push('');
 
   for (const b of boards) {
@@ -1168,7 +1173,8 @@ export function generateSummaryText(
               ? `${(raw * 100).toFixed(1)}%`
               : formatPct(raw)
             : String(raw ?? '—');
-        return `${r.displayName} ${txt}`;
+        const mcTag = r.marketCapRank ? `(#${r.marketCapRank})` : '';
+        return `${r.displayName}${mcTag} ${txt}`;
       })
       .join(' · ');
     lines.push(`• ${b.title}：${top3}`);
