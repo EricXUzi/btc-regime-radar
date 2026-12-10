@@ -1,16 +1,34 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatBtcPrice, formatDurationZh, formatPct, formatShortDateTime } from '../lib/format';
-import type { BtcRegimeSummary, Candle, PivotMode, SelectionState } from '../lib/types';
+import type {
+  BinanceInterval,
+  BtcRegimeSummary,
+  Candle,
+  IntervalOverride,
+  PivotMode,
+  SelectionState,
+} from '../lib/types';
 
 interface BtcRangeChartProps {
   candles: Candle[];
   selection: SelectionState;
   regime: BtcRegimeSummary | null;
   intervalLabel: string;
+  activeInterval: BinanceInterval;
+  intervalOverride: IntervalOverride;
+  onChangeInterval: (next: IntervalOverride) => void;
   onChangeSelection: (next: SelectionState) => void;
   onAutoSwingSnap: () => void;
   onSelectFullRange: () => void;
 }
+
+const INTERVAL_OPTIONS: { id: IntervalOverride; label: string; title: string }[] = [
+  { id: 'auto', label: '自动', title: '按当前时间跨度自动匹配最佳 K 线周期' },
+  { id: '15m', label: '15m', title: '锁定 15 分钟 K 线（单次拉取最多覆盖 10 天）' },
+  { id: '1h', label: '1h', title: '锁定 1 小时 K 线（单次拉取最多覆盖 40 天）' },
+  { id: '4h', label: '4h', title: '锁定 4 小时 K 线（单次拉取最多覆盖 160 天）' },
+  { id: '1d', label: '1D', title: '锁定日线 K 线（至少覆盖 14 天）' },
+];
 
 type DragMode = 'none' | 'brush' | 'start' | 'end' | 'pivot' | 'pan';
 
@@ -35,6 +53,9 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
   selection,
   regime,
   intervalLabel,
+  activeInterval,
+  intervalOverride,
+  onChangeInterval,
   onChangeSelection,
   onAutoSwingSnap,
   onSelectFullRange,
@@ -364,7 +385,11 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
     <section className="btc-slicer-card" data-mod="SYS_BTC_SLICER">
       <div className="slicer-topbar">
         <div className="slicer-title-group">
-          <span className="slicer-eyebrow">BTCUSDT 永续 · {intervalLabel}</span>
+          <span className="slicer-eyebrow" data-active-interval={activeInterval} data-candle-count={candles.length}>
+            BTCUSDT 永续 · {intervalLabel}
+            {candles.length > 0 ? ` · ${candles.length} 根` : ''}
+            {intervalOverride !== 'auto' && <em className="interval-lock-tag">LOCKED</em>}
+          </span>
           {regime && (
             <div className="slicer-price-strip">
               <span className="price-chip">
@@ -404,6 +429,25 @@ export const BtcRangeChart: React.FC<BtcRangeChartProps> = ({
         </div>
 
         <div className="slicer-controls">
+          <div className="segmented-pill interval-pill" role="group" aria-label="K 线周期">
+            {INTERVAL_OPTIONS.map((opt) => {
+              const isSelected = intervalOverride === opt.id;
+              const isAutoMatched = intervalOverride === 'auto' && opt.id === activeInterval;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-interval-btn={opt.id}
+                  className={isSelected ? 'active' : isAutoMatched ? 'is-auto-match' : ''}
+                  onClick={() => onChangeInterval(opt.id)}
+                  title={opt.title}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
           <div className="segmented-pill" role="group" aria-label="切段模式">
             <button
               type="button"

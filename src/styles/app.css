@@ -520,6 +520,21 @@ select {
   color: var(--ink-3);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.interval-lock-tag {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  background: #000000;
+  color: #ffffff;
+  line-height: 1.4;
 }
 
 .slicer-price-strip {
@@ -594,6 +609,18 @@ select {
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
+}
+
+.interval-pill button {
+  padding: 6px 8.5px;
+  font-size: 11.5px;
+}
+
+.interval-pill button.is-auto-match {
+  background: #f1f5f9;
+  color: #000000;
+  font-weight: 800;
+  box-shadow: inset 0 -2px 0 #000000;
 }
 
 .slicer-canvas-wrap {

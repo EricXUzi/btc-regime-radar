@@ -23,10 +23,13 @@ import {
   getApiBase,
   getCachedKlinesSync,
   getSchedulerSnapshot,
+  INTERVAL_SAFE_SPAN,
   intervalLabelZh,
+  intervalToMs,
   pickIntervalForSpan,
   presetToWindow,
   RateLimitCooldownError,
+  resolveIntervalForSpan,
   setSchedulerPaused,
   subscribeSchedulerTelemetry,
   type PrecisionMode,
@@ -44,6 +47,7 @@ import type {
   BinanceInterval,
   Candle,
   CoinAnalysis,
+  IntervalOverride,
   MarketCapSnapshot,
   MarketCapTier,
   SchedulerTelemetry,
@@ -81,6 +85,7 @@ const DEFAULT_MIN_VOL = 5;
 interface ParsedUrlState {
   preset: TimeframePreset;
   bounds: { startTime: number; endTime: number };
+  intervalOverride: IntervalOverride;
   selStartTime: number | null;
   selEndTime: number | null;
   pivotMode: SelectionState['pivotMode'];
@@ -98,13 +103,31 @@ function parseInitialUrl(): ParsedUrlState {
   const to = Number(sp.get('to') || 0);
   const validCustom = from > 1_500_000_000_000 && to > from + 1_800_000;
 
-  const preset: TimeframePreset = validCustom
+  let preset: TimeframePreset = validCustom
     ? 'custom'
     : rawPreset && ['24h', '48h', '7d', '30d', '90d', '180d'].includes(rawPreset)
     ? rawPreset
     : '48h';
 
-  const bounds = validCustom ? { startTime: from, endTime: to } : presetToWindow(preset);
+  let bounds = validCustom ? { startTime: from, endTime: to } : presetToWindow(preset);
+
+  const rawIv = sp.get('iv');
+  const intervalOverride: IntervalOverride =
+    rawIv === '15m' || rawIv === '1h' || rawIv === '4h' || rawIv === '1d' ? rawIv : 'auto';
+
+  // Enforce single-request safe bounds on initial URL load if iv is locked
+  if (intervalOverride !== 'auto') {
+    const policy = INTERVAL_SAFE_SPAN[intervalOverride];
+    const span = bounds.endTime - bounds.startTime;
+    if (span > policy.maxSpanMs) {
+      bounds = { startTime: bounds.endTime - policy.shrinkSpanMs, endTime: bounds.endTime };
+      if (!validCustom) preset = policy.shrinkPreset;
+    } else if (span < policy.minSpanMs) {
+      bounds = { startTime: bounds.endTime - policy.expandSpanMs, endTime: bounds.endTime };
+      if (!validCustom) preset = policy.expandPreset;
+    }
+  }
+
   const sT = Number(sp.get('s') || 0);
   const eT = Number(sp.get('e') || 0);
   const pT = Number(sp.get('p') || 0);
@@ -130,6 +153,7 @@ function parseInitialUrl(): ParsedUrlState {
   return {
     preset,
     bounds,
+    intervalOverride,
     selStartTime: sT > 1_500_000_000_000 ? sT : null,
     selEndTime: eT > 1_500_000_000_000 ? eT : null,
     pivotMode,
@@ -172,6 +196,9 @@ export const App: React.FC = () => {
   const [showSettings, setShowSettings] = useState(false);
 
   const [precision, setPrecision] = useState<PrecisionMode>('auto');
+  const [intervalOverride, setIntervalOverride] = useState<IntervalOverride>(
+    initState.intervalOverride
+  );
   const [topN, setTopN] = useState<number>(10);
   const [universeConfig, setUniverseConfig] = useState<UniverseConfig>({
     marketCapTier: initState.marketCapTier,
@@ -277,6 +304,7 @@ export const App: React.FC = () => {
     async (
       bounds: { startTime: number; endTime: number },
       prec: PrecisionMode,
+      ivOverride: IntervalOverride,
       uConfig: UniverseConfig,
       forceFresh = false
     ) => {
@@ -286,7 +314,10 @@ export const App: React.FC = () => {
 
       setErrorMsg(null);
 
-      // Check if we are staying on the exact same timeframe + precision and only changed universe filters!
+      const spanMs = Math.max(3600_000, bounds.endTime - bounds.startTime);
+      const resolvedInterval = resolveIntervalForSpan(spanMs, prec, ivOverride);
+
+      // Check if we are staying on the exact same timeframe + interval and only changed universe filters!
       const frame = loadedFrameRef.current;
       const sameTimeFrame =
         !forceFresh &&
@@ -294,6 +325,7 @@ export const App: React.FC = () => {
         frame.windowStart === bounds.startTime &&
         frame.windowEnd === bounds.endTime &&
         frame.precision === prec &&
+        frame.interval === resolvedInterval &&
         allMetaRef.current.length > 0;
 
       if (sameTimeFrame && frame) {
@@ -405,8 +437,7 @@ export const App: React.FC = () => {
         const base = await getApiBase();
         setApiModeLabel(base.startsWith('/api') ? 'LOCAL_PROXY' : 'DIRECT_FAPI');
 
-        const spanMs = Math.max(3600_000, bounds.endTime - bounds.startTime);
-        const interval = pickIntervalForSpan(spanMs, prec);
+        const interval = resolvedInterval;
         setActiveInterval(interval);
 
         // Fetch universe metadata + MarketCap + BTC klines in parallel
@@ -439,20 +470,46 @@ export const App: React.FC = () => {
         const pending = pendingUrlSelRef.current;
         if (pending) {
           pendingUrlSelRef.current = null;
-          const sIdx = pending.s ? findClosestCandleIdx(btc, pending.s) : 0;
-          const eIdx = pending.e ? findClosestCandleIdx(btc, pending.e) : btc.length - 1;
-          const lo = Math.max(0, Math.min(sIdx, btc.length - 2));
-          const hi = Math.max(lo + 1, Math.min(eIdx, btc.length - 1));
-          const pIdx =
-            pending.pm === 'manual' && pending.p
-              ? Math.max(lo + 1, Math.min(hi - 1, findClosestCandleIdx(btc, pending.p)))
+          const btcMinT = btc[0].time;
+          const btcMaxT = btc[btc.length - 1].closeTime;
+          const stepMs = intervalToMs(interval);
+          const hasTs = pending.s !== null || pending.e !== null;
+          const reqStart = pending.s ?? btcMinT;
+          const reqEnd = pending.e ?? btcMaxT;
+          const hasOverlap =
+            hasTs && reqEnd > btcMinT + stepMs * 2 && reqStart < btcMaxT - stepMs * 2;
+
+          if (hasOverlap) {
+            const sIdx = pending.s
+              ? findClosestCandleIdx(btc, Math.max(btcMinT, pending.s))
+              : 0;
+            const eIdx = pending.e
+              ? findClosestCandleIdx(btc, Math.min(btcMaxT, pending.e))
+              : btc.length - 1;
+            const lo = Math.max(0, Math.min(sIdx, btc.length - 3));
+            const hi = Math.max(lo + 2, Math.min(eIdx, btc.length - 1));
+            const pivotInside =
+              pending.pm === 'manual' &&
+              pending.p !== null &&
+              pending.p > btc[lo].time &&
+              pending.p < btc[hi].time;
+            const pIdx = pivotInside
+              ? Math.max(lo + 1, Math.min(hi - 1, findClosestCandleIdx(btc, pending.p!)))
               : null;
-          setSelection({
-            startIdx: lo,
-            endIdx: hi,
-            pivotMode: pending.pm,
-            manualPivotIdx: pIdx,
-          });
+            setSelection({
+              startIdx: lo,
+              endIdx: hi,
+              pivotMode: pending.pm === 'manual' && !pivotInside ? 'auto' : pending.pm,
+              manualPivotIdx: pIdx,
+            });
+          } else {
+            setSelection({
+              startIdx: 0,
+              endIdx: btc.length - 1,
+              pivotMode: pending.pm === 'manual' ? 'auto' : pending.pm,
+              manualPivotIdx: null,
+            });
+          }
         } else {
           setSelection({
             startIdx: 0,
@@ -563,7 +620,7 @@ export const App: React.FC = () => {
 
     debounceTimerRef.current = window.setTimeout(() => {
       debounceTimerRef.current = null;
-      loadMarketData(windowBounds, precision, universeConfig, false);
+      loadMarketData(windowBounds, precision, intervalOverride, universeConfig, false);
     }, delayMs);
 
     return () => {
@@ -576,6 +633,7 @@ export const App: React.FC = () => {
   }, [
     windowBounds,
     precision,
+    intervalOverride,
     universeConfig.marketCapTier,
     universeConfig.minVolumeMillions,
     universeConfig.maxCoins,
@@ -583,6 +641,70 @@ export const App: React.FC = () => {
     universeConfig.includeTradFi,
     loadMarketData,
   ]);
+
+  const captureCurrentSelectionForRealign = useCallback(() => {
+    if (btcCandles.length < 2) return;
+    const isSubSel = selection.startIdx > 0 || selection.endIdx < btcCandles.length - 1;
+    if (!isSubSel && selection.pivotMode === 'auto') return;
+    const sTs = isSubSel ? btcCandles[selection.startIdx]?.time ?? null : null;
+    const eTs = isSubSel ? btcCandles[selection.endIdx]?.time ?? null : null;
+    const pTs =
+      selection.pivotMode === 'manual' && selection.manualPivotIdx !== null
+        ? btcCandles[selection.manualPivotIdx]?.time ?? null
+        : null;
+    pendingUrlSelRef.current = {
+      s: sTs,
+      e: eTs,
+      pm: selection.pivotMode,
+      p: pTs,
+    };
+  }, [btcCandles, selection]);
+
+  const handleChangeInterval = useCallback(
+    (nextIv: IntervalOverride) => {
+      if (nextIv === intervalOverride) return;
+      captureCurrentSelectionForRealign();
+
+      const spanMs = Math.max(3600_000, windowBounds.endTime - windowBounds.startTime);
+
+      if (nextIv === 'auto') {
+        setIntervalOverride('auto');
+        const autoIv = pickIntervalForSpan(spanMs, precision);
+        showToast(`已切回自动周期（当前对应 ${intervalLabelZh(autoIv)}）`);
+        return;
+      }
+
+      const policy = INTERVAL_SAFE_SPAN[nextIv];
+      if (spanMs > policy.maxSpanMs) {
+        const nextBounds = presetToWindow(policy.shrinkPreset);
+        setPreset(policy.shrinkPreset);
+        setCustomStart(toDateTimeLocalValue(nextBounds.startTime));
+        setCustomEnd(toDateTimeLocalValue(nextBounds.endTime));
+        setWindowBounds(nextBounds);
+        setIntervalOverride(nextIv);
+        showToast(
+          `为防 API 限流，${policy.shortLabel} 周期已自动对齐至近 ${policy.maxDaysHint} 窗口（单次拉取）`
+        );
+        return;
+      }
+
+      if (spanMs < policy.minSpanMs) {
+        const nextBounds = presetToWindow(policy.expandPreset);
+        setPreset(policy.expandPreset);
+        setCustomStart(toDateTimeLocalValue(nextBounds.startTime));
+        setCustomEnd(toDateTimeLocalValue(nextBounds.endTime));
+        setWindowBounds(nextBounds);
+        setIntervalOverride(nextIv);
+        showToast(
+          `${policy.shortLabel} 周期需更长跨度，已自动扩展至近 ${policy.expandPreset.toUpperCase()} 窗口`
+        );
+        return;
+      }
+
+      setIntervalOverride(nextIv);
+    },
+    [intervalOverride, windowBounds, precision, captureCurrentSelectionForRealign, showToast]
+  );
 
   const handleSelectPreset = (nextPreset: TimeframePreset) => {
     setPreset(nextPreset);
@@ -594,6 +716,17 @@ export const App: React.FC = () => {
     const bounds = presetToWindow(nextPreset);
     setCustomStart(toDateTimeLocalValue(bounds.startTime));
     setCustomEnd(toDateTimeLocalValue(bounds.endTime));
+
+    if (intervalOverride !== 'auto') {
+      const policy = INTERVAL_SAFE_SPAN[intervalOverride];
+      const span = bounds.endTime - bounds.startTime;
+      if (span > policy.maxSpanMs || span < policy.minSpanMs) {
+        setIntervalOverride('auto');
+        showToast(
+          `${nextPreset.toUpperCase()} 跨度超出 ${policy.shortLabel} 单次安全范围，K 线周期已切回自动`
+        );
+      }
+    }
     setWindowBounds(bounds);
   };
 
@@ -604,6 +737,16 @@ export const App: React.FC = () => {
     if (!Number.isFinite(s) || !Number.isFinite(en) || en - s < 30 * 60_000) {
       showToast('结束时间需至少晚于开始时间 30 分钟');
       return;
+    }
+    if (intervalOverride !== 'auto') {
+      const policy = INTERVAL_SAFE_SPAN[intervalOverride];
+      const span = en - s;
+      if (span > policy.maxSpanMs || span < policy.minSpanMs) {
+        setIntervalOverride('auto');
+        showToast(
+          `自定义跨度超出 ${policy.shortLabel} 单次安全范围，K 线周期已切回自动`
+        );
+      }
     }
     setPreset('custom');
     setWindowBounds({ startTime: s, endTime: en });
@@ -616,7 +759,7 @@ export const App: React.FC = () => {
     loadedFrameRef.current = null;
     const bounds = preset === 'custom' ? windowBounds : presetToWindow(preset);
     if (preset !== 'custom') setWindowBounds(bounds);
-    else loadMarketData(bounds, precision, universeConfig, true);
+    else loadMarketData(bounds, precision, intervalOverride, universeConfig, true);
     showToast('已清理本地缓存，按安全限速重新拉取行情...');
   };
 
@@ -629,7 +772,7 @@ export const App: React.FC = () => {
       showToast('已恢复补拉队列');
       // If loading had stopped due to cooldown and cooldown is over, resume backfill
       if (loadingStage === 'idle' && loadedAltCount < targetAltCount) {
-        loadMarketData(windowBounds, precision, universeConfig, false);
+        loadMarketData(windowBounds, precision, intervalOverride, universeConfig, false);
       }
     }
   };
@@ -812,6 +955,7 @@ export const App: React.FC = () => {
     sp.set('s', String(regime.startTime));
     sp.set('e', String(btcCandles[regime.endIdx].time));
     sp.set('cap', universeConfig.marketCapTier);
+    if (intervalOverride !== 'auto') sp.set('iv', intervalOverride);
     if (selection.pivotMode !== 'auto') sp.set('pm', selection.pivotMode);
     if (selection.pivotMode === 'manual' && regime.pivotIdx !== null) {
       sp.set('p', String(btcCandles[regime.pivotIdx].time));
@@ -1121,6 +1265,12 @@ export const App: React.FC = () => {
               <select
                 id="precision-mode"
                 value={precision}
+                disabled={intervalOverride !== 'auto'}
+                title={
+                  intervalOverride !== 'auto'
+                    ? '当前已手动锁定 K 线周期，切回「自动」后生效'
+                    : '自动周期模式下的采样密度'
+                }
                 onChange={(e) => setPrecision(e.target.value as PrecisionMode)}
               >
                 <option value="auto">自动均衡（推荐）</option>
@@ -1169,7 +1319,9 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="ghost-btn"
-              onClick={() => loadMarketData(windowBounds, precision, universeConfig, false)}
+              onClick={() =>
+                loadMarketData(windowBounds, precision, intervalOverride, universeConfig, false)
+              }
             >
               重试续传
             </button>
@@ -1210,6 +1362,9 @@ export const App: React.FC = () => {
           selection={selection}
           regime={regime}
           intervalLabel={intervalLabelZh(activeInterval)}
+          activeInterval={activeInterval}
+          intervalOverride={intervalOverride}
+          onChangeInterval={handleChangeInterval}
           onChangeSelection={setSelection}
           onAutoSwingSnap={handleAutoSwingSnap}
           onSelectFullRange={handleSelectFullRange}
@@ -1432,6 +1587,7 @@ export const App: React.FC = () => {
           coin={selectedCoin}
           regime={regime}
           boards={boards}
+          intervalLabel={intervalLabelZh(activeInterval)}
           onClose={() => setSelectedSymbol(null)}
         />
 

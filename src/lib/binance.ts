@@ -8,6 +8,7 @@ import {
 import type {
   BinanceInterval,
   Candle,
+  IntervalOverride,
   MarketCapSnapshot,
   SchedulerTelemetry,
   SymbolMeta,
@@ -49,6 +50,84 @@ export function intervalLabelZh(interval: BinanceInterval): string {
 }
 
 export type PrecisionMode = 'auto' | 'fine' | 'fast';
+
+const HOUR_MS = 3600 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+export interface IntervalSafePolicy {
+  maxSpanMs: number;
+  minSpanMs: number;
+  shrinkPreset: TimeframePreset;
+  shrinkSpanMs: number;
+  expandPreset: TimeframePreset;
+  expandSpanMs: number;
+  shortLabel: string;
+  maxDaysHint: string;
+}
+
+// Each locked interval stays strictly <= 960 candles (1 single Binance klines request per symbol,
+// zero pagination bursts) while guaranteeing enough candles to draw a meaningful chart.
+export const INTERVAL_SAFE_SPAN: Record<
+  Exclude<IntervalOverride, 'auto'>,
+  IntervalSafePolicy
+> = {
+  '15m': {
+    maxSpanMs: 10 * DAY_MS,      // <= 960 candles (single request)
+    minSpanMs: 6 * HOUR_MS,      // >= 24 candles
+    shrinkPreset: '7d',
+    shrinkSpanMs: 7 * DAY_MS,    // ~672 candles
+    expandPreset: '24h',
+    expandSpanMs: 24 * HOUR_MS,
+    shortLabel: '15m',
+    maxDaysHint: '7 天',
+  },
+  '1h': {
+    maxSpanMs: 40 * DAY_MS,      // <= 960 candles (single request)
+    minSpanMs: 24 * HOUR_MS,     // >= 24 candles
+    shrinkPreset: '30d',
+    shrinkSpanMs: 30 * DAY_MS,   // ~720 candles
+    expandPreset: '48h',
+    expandSpanMs: 48 * HOUR_MS,
+    shortLabel: '1h',
+    maxDaysHint: '30 天',
+  },
+  '4h': {
+    maxSpanMs: 160 * DAY_MS,     // <= 960 candles (single request)
+    minSpanMs: 72 * HOUR_MS,     // >= 18 candles
+    shrinkPreset: '90d',
+    shrinkSpanMs: 90 * DAY_MS,   // ~540 candles
+    expandPreset: '30d',
+    expandSpanMs: 30 * DAY_MS,   // ~180 candles
+    shortLabel: '4h',
+    maxDaysHint: '90 天',
+  },
+  '1d': {
+    maxSpanMs: 960 * DAY_MS,     // <= 960 candles (single request)
+    minSpanMs: 14 * DAY_MS,      // >= 14 candles
+    shrinkPreset: '180d',
+    shrinkSpanMs: 180 * DAY_MS,
+    expandPreset: '90d',
+    expandSpanMs: 90 * DAY_MS,   // ~90 candles
+    shortLabel: '1D',
+    maxDaysHint: '90 天',
+  },
+};
+
+export function resolveIntervalForSpan(
+  spanMs: number,
+  precision: PrecisionMode = 'auto',
+  override: IntervalOverride = 'auto'
+): BinanceInterval {
+  if (override === 'auto') {
+    return pickIntervalForSpan(spanMs, precision);
+  }
+  const policy = INTERVAL_SAFE_SPAN[override];
+  // Hard safety net: never let a mismatched span trigger multi-page bursts or < 3 candles
+  if (spanMs > policy.maxSpanMs || spanMs < policy.minSpanMs) {
+    return pickIntervalForSpan(spanMs, precision);
+  }
+  return override;
+}
 
 export function pickIntervalForSpan(spanMs: number, precision: PrecisionMode = 'auto'): BinanceInterval {
   const hours = spanMs / (3600 * 1000);

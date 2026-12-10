@@ -15,6 +15,7 @@ interface CoinDrawerProps {
   coin: CoinAnalysis | null;
   regime: BtcRegimeSummary | null;
   boards: BoardSpec[];
+  intervalLabel: string;
   onClose: () => void;
 }
 
@@ -22,7 +23,13 @@ const W = 540;
 const H = 224;
 const PAD = { top: 20, right: 56, bottom: 26, left: 10 };
 
-export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, onClose }) => {
+export const CoinDrawer: React.FC<CoinDrawerProps> = ({
+  coin,
+  regime,
+  boards,
+  intervalLabel,
+  onClose,
+}) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   useEffect(() => {
@@ -109,7 +116,7 @@ export const CoinDrawer: React.FC<CoinDrawerProps> = ({ coin, regime, boards, on
             </div>
             <div className="drawer-price-meta">
               现价 ${formatPrice(coin.lastPrice)} · 24h 额 {formatVolume(coin.quoteVolume24h)} · Beta{' '}
-              {coin.betaToBtc.toFixed(2)}
+              {coin.betaToBtc.toFixed(2)} · {intervalLabel}
             </div>
           </div>
 

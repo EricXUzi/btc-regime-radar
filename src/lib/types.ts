@@ -1,5 +1,7 @@
 export type BinanceInterval = '1m' | '3m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h' | '1d';
 
+export type IntervalOverride = 'auto' | '15m' | '1h' | '4h' | '1d';
+
 export type TimeframePreset = '24h' | '48h' | '7d' | '30d' | '90d' | '180d' | 'custom';
 
 export type PivotMode = 'auto' | 'auto-low' | 'auto-high' | 'manual' | 'single';
